@@ -9,6 +9,7 @@
 
 extern crate alloc;
 
+mod apic;
 mod arch;
 mod console;
 mod gdt;
@@ -87,6 +88,8 @@ pub extern "sysv64" fn kernel_entry(info: *const BootInfo) -> ! {
         free_regions
     );
     memory::init(info, map);
+    apic::init();
+    arch::enable_interrupts();
     klog!(
         Info,
         Boot,
@@ -283,6 +286,27 @@ static TESTS: &[Test] = &[
                 Ok(())
             } else {
                 Err("#DF nu a rulat pe stiva IST")
+            }
+        },
+    },
+    Test {
+        id: "INT-01",
+        name: "timerul APIC: ~50 de tick-uri în 500 ms (±10%)",
+        run: |_| {
+            if !arch::interrupts_enabled() {
+                return Err("întreruperile sunt dezactivate");
+            }
+            let t0 = apic::ticks();
+            let start = time::uptime_ns();
+            while time::uptime_ns() - start < 500_000_000 {
+                arch::halt();
+            }
+            let n = apic::ticks() - t0;
+            klog!(Info, Interrupts, "INT-01: {n} tick-uri în 500 ms");
+            if (45..=55).contains(&n) {
+                Ok(())
+            } else {
+                Err("frecvența timerului e în afara toleranței")
             }
         },
     },
