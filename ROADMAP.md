@@ -14,17 +14,17 @@ Fiecare etapă se încheie doar când testele ei trec. Bifele se pun numai după
 
 ## v0.1 — Kernelul pornește în QEMU
 
-| # | Milestone | Criteriu de acceptare (test) |
-|---|---|---|
-| M1 | `djenner-boot` (UEFI) — **parțial**: pornește în QEMU, citește harta memoriei și o validează cu `djenner-abi` (captură: `docs/img/djenner-boot.png`); lipsesc încărcarea kernelului și `ExitBootServices` | QEMU+OVMF afișează pe serial `boot: BootInfo predat`; `BootInfo::validate()` trece în kernel |
-| M2 | Kernel minimal + log serial | Linie `INFO boot: DJENNER OS v0.1` pe serial; QEMU iese cu codul de succes |
-| M3 | CPU init (GDT, TSS, IDT) | Test: `int3` provocat → handler → revenire; `#DF` pe stivă IST nu produce triple fault |
-| M4 | Memory Manager | Teste: alocare/eliberare a 10 000 de cadre fără scurgeri; maparea și demaparea unei pagini; heap `Vec`/`Box` funcțional |
-| M5 | Întreruperi hardware | Timer APIC: ≥ 100 tick-uri numărate în 1 s ±10 % |
-| M6 | Scheduler | 3 task-uri preemptate round-robin; fiecare progresează |
-| M7 | IPC + capabilități | Ping-pong între 2 task-uri pe canal, 10 000 de mesaje; trimiterea fără `SEND` → `PermissionDenied` |
-| M8 | Servicii de bază | Serviciile `log` și `monitor` răspund la `PING`/`STATUS` prin IPC |
-| M9 | Imagine bootabilă | Imagine disc/ISO UEFI care pornește în QEMU și într-o VM Proxmox |
+| # | Milestone | Criteriu de acceptare (test) | Stare |
+|---|---|---|---|
+| M1 | `djenner-boot` (UEFI) | QEMU+OVMF afișează pe serial `boot: BootInfo predat`; `BootInfo::validate()` trece în kernel | parțial — pornește, validează harta memoriei; lipsesc încărcarea kernelului și `ExitBootServices` |
+| M2 | Kernel minimal + log serial | Linie `INFO boot: DJENNER OS v0.1` pe serial; QEMU iese cu codul de succes | planificat |
+| M3 | CPU init (GDT, TSS, IDT) | Test: `int3` provocat → handler → revenire; `#DF` pe stivă IST nu produce triple fault | planificat |
+| M4 | Memory Manager | Teste: alocare/eliberare a 10 000 de cadre fără scurgeri; maparea și demaparea unei pagini; heap `Vec`/`Box` funcțional | planificat |
+| M5 | Întreruperi hardware | Timer APIC: ≥ 100 tick-uri numărate în 1 s ±10 % | planificat |
+| M6 | Scheduler | 3 task-uri preemptate round-robin; fiecare progresează | planificat |
+| M7 | IPC + capabilități | Ping-pong între 2 task-uri pe canal, 10 000 de mesaje; trimiterea fără `SEND` → `PermissionDenied` | planificat |
+| M8 | Servicii de bază | Serviciile `log` și `monitor` răspund la `PING`/`STATUS` prin IPC | planificat |
+| M9 | Imagine bootabilă | Imagine disc/ISO UEFI care pornește în QEMU și într-o VM Proxmox | planificat |
 
 ## Pista paralelă L — laboratorul AI pe host (Docker)
 Docker nu rulează kernelul DJENNER. Laboratorul servește la prototiparea părții AI până când
@@ -36,7 +36,7 @@ kernelul o poate găzdui nativ. Fiecare componentă se adaugă doar când are co
 | L2 | Orchestrator + agenți prototip + DACP | Python |
 | L3 | Plan de Control: propuneri, aprobare, audit cu explicații în română | Python + PostgreSQL |
 | L4 | Memorie semantică a agenților | pgvector |
-| L5 | Dashboard | Next.js |
+| L5 | Dashboard — **v0 gata**: stare, teste, pornire QEMU din browser (ADR-0006) | Next.js |
 | L6 | Monitorizare | Prometheus + Grafana |
 
 ## Benchmark-uri (din v0.4)

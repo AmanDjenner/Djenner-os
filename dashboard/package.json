@@ -1,0 +1,17 @@
+{
+  "name": "djenner-dashboard",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Dashboard-ul web DJENNER OS: starea proiectului, teste, pornire în QEMU.",
+  "scripts": {
+    "dev": "next dev -H 0.0.0.0 -p 3000",
+    "build": "next build",
+    "start": "next start -H 0.0.0.0 -p 3000",
+    "test": "node --test lib/parse.test.mjs"
+  },
+  "dependencies": {
+    "next": "^16.5.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  }
+}

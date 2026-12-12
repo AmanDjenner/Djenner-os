@@ -29,6 +29,11 @@ Pe Windows (necesită doar Rust):
 .\scripts\check.ps1
 ```
 
+**Dashboard web** (recomandat), apoi deschideți http://localhost:3000:
+```powershell
+docker compose up -d dashboard
+```
+
 În Docker (Rust + QEMU + OVMF, nimic instalat pe Windows):
 ```powershell
 docker compose build
