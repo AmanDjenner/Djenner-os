@@ -1,0 +1,31 @@
+[package]
+name = "djenner-boot"
+description = "Bootloaderul UEFI al DJENNER OS."
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+# Workspace propriu: targetul este fixat la x86_64-unknown-uefi (.cargo/config.toml).
+[workspace]
+
+[[bin]]
+name = "djenner-boot"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+djenner-abi = { path = "../core/abi" }
+
+[features]
+# Doar pentru QEMU: la final scrie în portul isa-debug-exit (0xF4) ca să închidă
+# mașina virtuală. NU se activează pentru hardware real.
+qemu-exit = []
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+opt-level = "s"

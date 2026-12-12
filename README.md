@@ -5,7 +5,11 @@ microkernel propriu în Rust pentru x86-64, securitate prin capabilități și A
 sistem controlat (fără GPU obligatoriu), administrat în limba română.
 
 > **Stare: etapa 0 — fundația.** Nu există încă un kernel bootabil. Ce funcționează și e
-> testat: interfețele binare (`core/abi`, 24 de teste). Vezi [ROADMAP.md](ROADMAP.md).
+> testat: interfețele binare (`core/abi`, 24 de teste) și bootloaderul UEFI, care pornește în QEMU.
+
+> Vezi [ROADMAP.md](ROADMAP.md).
+
+![DJENNER OS pornind în QEMU](docs/img/djenner-boot.png)
 
 ## Documentație
 | Document | Conținut |

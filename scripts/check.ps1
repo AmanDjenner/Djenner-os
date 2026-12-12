@@ -14,4 +14,9 @@ Invoke-Step 'clippy'          { cargo clippy --workspace --all-targets -- -D war
 Invoke-Step 'teste pe host'   { cargo test --workspace }
 Invoke-Step 'build none'      { cargo build -p djenner-abi --target x86_64-unknown-none }
 Invoke-Step 'build uefi'      { cargo build -p djenner-abi --target x86_64-unknown-uefi }
+Push-Location boot
+Invoke-Step 'boot fmt'      { cargo fmt -- --check }
+Invoke-Step 'boot clippy'   { cargo clippy --release -- -D warnings }
+Invoke-Step 'boot build'    { cargo build --release }
+Pop-Location
 Write-Host 'REZULTAT: toate verificările au trecut' -ForegroundColor Green

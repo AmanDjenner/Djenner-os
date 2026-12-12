@@ -35,15 +35,17 @@ OVMF_CODE=$(find_first "${OVMF_CODE:-}" \
 OVMF_VARS_SRC=$(find_first "${OVMF_VARS:-}" \
   /usr/share/OVMF/OVMF_VARS_4M.fd /usr/share/OVMF/OVMF_VARS.fd) || OVMF_VARS_SRC=""
 
-for f in "$LOADER" "$KERNEL"; do
-  [[ -f "$f" ]] || fail "lipsește $f — bootloaderul/kernelul nu sunt încă construite (milestone M1/M2)" 3
-done
+[[ -f "$LOADER" ]] || fail "lipsește $LOADER — construiți-l: (cd boot && cargo build --release)" 3
+if [[ ! -f "$KERNEL" ]]; then
+  echo "AVERTISMENT: kernelul nu există încă (M2); pornește doar bootloaderul" >&2
+  KERNEL=""
+fi
 
 # Partiția de sistem EFI ca director (QEMU o expune ca disc FAT virtual).
 rm -rf "$ESP"
 mkdir -p "$ESP/EFI/BOOT" "$ESP/djenner"
 cp "$LOADER" "$ESP/EFI/BOOT/BOOTX64.EFI"
-cp "$KERNEL" "$ESP/djenner/kernel.elf"
+[[ -n "$KERNEL" ]] && cp "$KERNEL" "$ESP/djenner/kernel.elf"
 
 ARGS=(
   -machine q35 -m 256M -cpu max

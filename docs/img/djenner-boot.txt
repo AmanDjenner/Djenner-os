@@ -1,0 +1,27 @@
+[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01HBdsDxe: failed to load Boot0001 "UEFI QEMU DVD-ROM QM00005 " from PciRoot(0x0)/Pci(0x1F,0x2)/Sata(0x2,0xFFFF,0x0): Not Found
+BdsDxe: loading Boot0002 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x1F,0x2)/Sata(0x0,0xFFFF,0x0)
+BdsDxe: starting Boot0002 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x1F,0x2)/Sata(0x0,0xFFFF,0x0)
+[2J[01;01H[1m[36m[40m
+   ____       _  _____  _   _  _   _  _____  ____       ___   ____  
+  |  _ \     | || ____|| \ | || \ | || ____||  _ \     / _ \ / ___| 
+  | | | | _  | ||  _|  |  \| ||  \| ||  _|  | |_) |   | | | |\___ \ 
+  | |_| || |_| || |___ | |\  || |\  || |___ |  _ <    | |_| | ___) |
+  |____/  \___/ |_____||_| \_||_| \_||_____||_| \_\    \___/ |____/ 
+[1m[37m[40m
+  Sistem de operare AI-native | v0.0.1 | etapa M1: bootloader UEFI
+[0m[37m[40m  ----------------------------------------------------------------------
+  Firmware       : [1m[37m[40mEDK II (rev 0x10000)
+[0m[37m[40m  UEFI           : [1m[37m[40m2.70
+[0m[37m[40m  Procesor       : [1m[37m[40mQEMU TCG CPU version 2.5+
+[0m[37m[40m  AI pe CPU      : [1m[37m[40mSSE2 da | AVX2 da | AVX-512 nu
+[0m[37m[40m  Harta memoriei : [1m[37m[40m123 descriptori UEFI -> 27 regiuni DJENNER [1m[32m[40m[VALIDA]
+[0m[37m[40m    - libera                [1m[37m[40m   209 MiB  (8 regiuni, 53657 pagini)
+[0m[37m[40m    - boot (recuperabila)   [1m[37m[40m    39 MiB  (9 regiuni, 10229 pagini)
+[0m[37m[40m    - ACPI recuperabila     [1m[37m[40m     0 MiB  (1 regiuni, 18 pagini)
+[0m[37m[40m    - ACPI NVS              [1m[37m[40m     1 MiB  (4 regiuni, 506 pagini)
+[0m[37m[40m    - rezervata             [1m[37m[40m   264 MiB  (5 regiuni, 67590 pagini)
+[0m[37m[40m  ACPI RSDP      : [1m[37m[40m0xf77d014
+[0m[37m[40m  ----------------------------------------------------------------------
+[1m[32m[40m  [ OK ] [1m[37m[40mBootloaderul DJENNER ruleaza direct pe firmware, fara Windows/Linux.
+[1m[33m[40m  [ .. ] Kernelul DJENNER urmeaza in etapa M2.
+[0m[37m[40m
