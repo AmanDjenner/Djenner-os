@@ -16,6 +16,7 @@ mod console;
 mod gdt;
 mod interrupts;
 mod ipc;
+mod keyboard;
 mod log;
 mod memory;
 mod pit;
@@ -23,6 +24,7 @@ mod qemu;
 mod scheduler;
 mod serial;
 mod services;
+mod shell;
 mod sync;
 mod tests;
 mod time;
@@ -532,6 +534,62 @@ static TESTS: &[Test] = &[
             Ok(())
         },
     },
+    Test {
+        id: "KBD-01",
+        name: "tastatura: coduri de scanare -> caractere (Shift, Caps Lock, Enter, săgeți)",
+        run: |_| {
+            use keyboard::{Key, translate};
+            let seq: [(u8, Option<Key>); 10] = [
+                (0x23, Some(Key::Char('h'))),
+                (0x2A, None), // Shift apăsat
+                (0x23, Some(Key::Char('H'))),
+                (0x02, Some(Key::Char('!'))),
+                (0xAA, None), // Shift eliberat
+                (0x39, Some(Key::Char(' '))),
+                (0x0E, Some(Key::Backspace)),
+                (0x1C, Some(Key::Enter)),
+                (0xE0, None),
+                (0x48, Some(Key::Up)),
+            ];
+            for (code, want) in seq {
+                if translate(code) != want {
+                    return Err("traducere greșită");
+                }
+            }
+            translate(0x3A); // Caps Lock
+            let caps = translate(0x1E);
+            translate(0x3A);
+            if caps != Some(Key::Char('A')) || translate(0x9E).is_some() {
+                return Err("Caps Lock sau eliberarea tastei tratate greșit");
+            }
+            Ok(())
+        },
+    },
+    Test {
+        id: "CON-01",
+        name: "consola de administrare execută comenzile (fără tastatură)",
+        run: |_| {
+            for cmd in [
+                "ajutor",
+                "despre",
+                "stare",
+                "servicii",
+                "memorie",
+                "taskuri",
+                "ceas",
+                "autonomie",
+                "log test CON-01",
+            ] {
+                if !shell::execute(cmd) {
+                    return Err("comandă cunoscută respinsă");
+                }
+            }
+            if shell::execute("nu-exista") {
+                return Err("comandă necunoscută acceptată");
+            }
+            Ok(())
+        },
+    },
 ];
 
 fn finish(ok: bool) -> ! {
@@ -545,7 +603,7 @@ fn finish(ok: bool) -> ! {
     #[cfg(not(feature = "qemu-exit"))]
     {
         let _ = ok;
-        arch::halt_forever()
+        shell::run()
     }
 }
 

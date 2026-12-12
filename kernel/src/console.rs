@@ -89,6 +89,14 @@ impl Console {
         self.fg = color;
     }
 
+    /// Șterge zona de text (antetul rămâne).
+    pub fn clear(&mut self) {
+        let (w, h) = (self.width, self.height);
+        self.fill(0, HEADER_H, w, h - HEADER_H, BG);
+        self.col = 0;
+        self.row = 0;
+    }
+
     fn pixel(&self, Rgb(r, g, b): Rgb) -> u32 {
         if self.bgr {
             (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
@@ -180,6 +188,15 @@ impl Console {
         match ch {
             '\n' => self.newline(),
             '\r' => self.col = 0,
+            // Înapoi o poziție, fără ștergere (consola interactivă desenează peste).
+            '\x08' => {
+                if self.col > 0 {
+                    self.col -= 1;
+                } else if self.row > 0 {
+                    self.row -= 1;
+                    self.col = self.cols - 1;
+                }
+            }
             _ => {
                 if self.col >= self.cols {
                     self.newline();

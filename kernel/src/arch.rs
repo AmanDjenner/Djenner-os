@@ -12,6 +12,16 @@ pub unsafe fn outb(port: u16, value: u8) {
 }
 
 /// # Safety
+/// Ca la [`outb`], pentru 16 biți.
+#[cfg_attr(feature = "qemu-exit", allow(dead_code))] // folosit de comanda `oprire`
+pub unsafe fn outw(port: u16, value: u16) {
+    // SAFETY: delegat apelantului.
+    unsafe {
+        asm!("out dx, ax", in("dx") port, in("ax") value, options(nomem, nostack, preserves_flags))
+    };
+}
+
+/// # Safety
 /// Citirea unui port I/O poate avea efecte secundare asupra dispozitivului.
 pub unsafe fn inb(port: u16) -> u8 {
     let value: u8;

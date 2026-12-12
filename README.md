@@ -32,7 +32,16 @@ Pe Windows (necesită doar Rust):
 .\scripts\check.ps1
 ```
 
-**Dashboard web** (recomandat), apoi deschideți http://localhost:3000:
+**Încercați sistemul** — DJENNER pornește cu consola de administrare, iar ecranul apare în
+browser la http://localhost:6080/vnc.html?autoconnect=1&resize=scale (doar local):
+```powershell
+docker compose up -d vm
+```
+Comenzi: `ajutor`, `stare`, `taskuri`, `servicii`, `autonomie`, `teste`, `log <text>`, `oprire`.
+
+![Consola DJENNER](docs/img/djenner-consola.png)
+
+**Dashboard web**, apoi deschideți http://localhost:3000:
 ```powershell
 docker compose up -d dashboard
 ```

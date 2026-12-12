@@ -2,6 +2,8 @@
 //! Rezultatul decide codul de ieșire din QEMU când feature-ul `qemu-exit` e activ.
 
 use crate::klog;
+use crate::sync::SpinLock;
+use alloc::vec::Vec;
 use djenner_abi::boot::BootInfo;
 
 pub type TestFn = fn(&'static BootInfo) -> Result<(), &'static str>;
@@ -12,12 +14,21 @@ pub struct Test {
     pub run: TestFn,
 }
 
+static RESULTS: SpinLock<Vec<(&'static str, &'static str, bool)>> = SpinLock::new(Vec::new());
+
+/// Rezultatele ultimei rulări: (id, nume, a trecut).
+pub fn results() -> Vec<(&'static str, &'static str, bool)> {
+    RESULTS.lock().clone()
+}
+
 /// Rulează testele și întoarce `true` dacă toate trec.
 pub fn run_all(info: &'static BootInfo, tests: &[Test]) -> bool {
     klog!(Info, Services, "rulez {} teste interne", tests.len());
     let mut failed = 0;
     for t in tests {
-        match (t.run)(info) {
+        let r = (t.run)(info);
+        RESULTS.lock().push((t.id, t.name, r.is_ok()));
+        match r {
             Ok(()) => klog!(Info, Services, "TEST {} trece: {}", t.id, t.name),
             Err(why) => {
                 failed += 1;

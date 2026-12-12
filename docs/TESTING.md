@@ -43,5 +43,8 @@
 | IMG-01 | imagine | ISO-ul de test pornește în QEMU ca CD și ca disc brut (stick USB), toate testele T3 trec | T3 | **trece** |
 | IMG-02 | imagine | ISO-ul pornește într-o VM Proxmox | manual | neverificat |
 | SVC-01 | servicii | `log`/`monitor` răspund la `PING`/`STATUS`, refuză etichete necunoscute; `LOG_WRITE` ajunge în jurnal | T3 | **trece** |
+| KBD-01 | tastatură | Coduri de scanare set 1 → taste (Shift, Caps Lock, Enter, săgeți, eliberări) | T3 | **trece** |
+| CON-01 | consolă | Comenzile consolei de administrare rulează; cele necunoscute sunt respinse | T3 | **trece** |
+| CON-02 | consolă | Tastare reală prin VNC/monitor QEMU (`sendkey`) → răspuns pe ecran | manual | **trece** (2026-12-12) |
 
 Testele cu starea „definit” nu există încă în cod. Nu se marchează ca trecute până nu rulează.

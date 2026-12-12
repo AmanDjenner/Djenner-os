@@ -4,6 +4,7 @@
 #   docker compose run --rm check     # fmt + clippy + teste + build cross
 #   docker compose run --rm qemu      # pornește DJENNER în QEMU (mod test)
 #   docker compose up dashboard       # dashboard web: http://localhost:3000
+#   docker compose up vm              # DJENNER interactiv în browser: http://localhost:6080/vnc.html
 #
 # Dashboard-ul ascultă DOAR pe 127.0.0.1 (nu este accesibil din rețea sau internet).
 # PostgreSQL și AI Runtime se adaugă abia când există cod care le folosește
@@ -39,6 +40,14 @@ services:
   qemu:
     <<: *dev
     command: bash scripts/qemu-run.sh --test
+
+  # DJENNER OS interactiv, cu ecranul în browser: http://localhost:6080/vnc.html
+  # (noVNC + websockify; ascultă DOAR pe 127.0.0.1).
+  vm:
+    <<: *dev
+    ports:
+      - "127.0.0.1:6080:6080"
+    command: bash scripts/vm-web.sh
 
   dashboard:
     <<: *dev
