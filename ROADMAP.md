@@ -73,9 +73,18 @@ publică în `docs/benchmarks/` doar după măsurare.
 | Agent de durată pentru test manual (`agent_demo` + `agent_ajutor`) | demonstrație manuală în VM | gata |
 | ROLLBACK | — | **neimplementat** (fără instantanee) |
 
-## v0.3 — Stocare și rețea
-Driver virtio-blk + sistem de fișiere simplu; virtio-net + stivă TCP/IP minimală; drivere în
-user space. PostgreSQL pe host pentru metadatele Planului de Control.
+## v0.3 — Rețea, comunicare AI și model local (în lucru)
+| Criteriu | Verificare | Stare |
+|---|---|---|
+| Driver virtio-net în user space (PCI, virtqueues, MSI-X, reset) | NET-01, NET-02 | gata |
+| Ethernet, ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS (smoltcp) | NET-02…NET-07 | gata |
+| Consola de rețea: `retea`, `interfete`, `ip`, `ping`, `dns`, `conexiuni` | demonstrație în VM | gata |
+| Serviciul AI cu llama.cpp real, conversații separate, erori, deconectare | AI-01…AI-05 | gata |
+| Runtime de agent: sarcină → model → acțiuni verificate de kernel → raport | AGT-01…AGT-03 | gata |
+| Memorie episodică / semantică (fără învățare neuronală) | AGT-01 (istoric) | gata (nepersistentă) |
+| DACP între agenți | format testat în ABI | **parțial** (schimbul efectiv lipsește) |
+| Streaming al răspunsurilor | — | **neimplementat** |
+| virtio-blk + sistem de fișiere | — | mutat în v0.4 |
 
 ## v0.4 — AI Runtime nativ
 Backend CPU (SIMD) care rulează un model mic cuantizat în DJENNER OS; HAL cu detectarea

@@ -321,14 +321,28 @@ pub fn new_mandate(
     ask: &mut dyn FnMut(&Question) -> Option<String>,
     retry: bool,
 ) -> Result<u64, String> {
+    new_mandate_with(ask, retry, &[])
+}
+
+/// Ca [`new_mandate`], cu alte valori implicite pentru unele întrebări: `(întrebare, valoare)`.
+pub fn new_mandate_with(
+    ask: &mut dyn FnMut(&Question) -> Option<String>,
+    retry: bool,
+    overrides: &[(&str, &str)],
+) -> Result<u64, String> {
     // Întreabă până primește un răspuns valid.
     fn field<T>(
         ask: &mut dyn FnMut(&Question) -> Option<String>,
         retry: bool,
+        overrides: &[(&str, &str)],
         text: &'static str,
         default: &str,
         parse: &dyn Fn(&str) -> Result<T, String>,
     ) -> Result<T, String> {
+        let default = overrides
+            .iter()
+            .find(|(t, _)| *t == text)
+            .map_or(default, |(_, d)| *d);
         loop {
             let q = Question {
                 text,
@@ -345,7 +359,7 @@ pub fn new_mandate(
         }
     }
     let d = mandate::DEFAULT_LIMITS;
-    let name = field(ask, retry, "Numele mandatului", "agent", &|s| {
+    let name = field(ask, retry, overrides, "Numele mandatului", "agent", &|s| {
         if s.chars().count() > 32 {
             Err("numele are cel mult 32 de caractere".to_string())
         } else {
@@ -355,6 +369,7 @@ pub fn new_mandate(
     let task = field(
         ask,
         retry,
+        overrides,
         "Descrierea sarcinii",
         "sarcină fără descriere",
         &|s| Ok(s.chars().take(120).collect::<String>()),
@@ -362,6 +377,7 @@ pub fn new_mandate(
     let mode = field(
         ask,
         retry,
+        overrides,
         "Regimul (standard / autonom)",
         "standard",
         &|s| match s {
@@ -375,6 +391,7 @@ pub fn new_mandate(
     let scope = field(
         ask,
         retry,
+        overrides,
         "Domeniul de acces (ex. lucru,agenti; vezi „domenii”)",
         "lucru",
         &parse_domains,
@@ -383,6 +400,7 @@ pub fn new_mandate(
         field(
             ask,
             retry,
+            overrides,
             "Domenii unde acțiunile ireversibile sunt pre-autorizate (gol = niciunul)",
             "-",
             &|s| {
@@ -399,6 +417,7 @@ pub fn new_mandate(
     let max_actions = field(
         ask,
         retry,
+        overrides,
         "Limita de acțiuni",
         &d.max_actions.to_string(),
         &parse_number::<u32>,
@@ -406,6 +425,7 @@ pub fn new_mandate(
     let max_duration_s = field(
         ask,
         retry,
+        overrides,
         "Durata mandatului (ex. 600, 10m, 1h)",
         &format!("{}s", d.max_duration_s),
         &parse_duration,
@@ -413,6 +433,7 @@ pub fn new_mandate(
     let max_memory_mib = field(
         ask,
         retry,
+        overrides,
         "Limita de memorie (MiB)",
         &d.max_memory_mib.to_string(),
         &parse_number::<u32>,
@@ -420,6 +441,7 @@ pub fn new_mandate(
     let max_processes = field(
         ask,
         retry,
+        overrides,
         "Numărul maxim de procese",
         &d.max_processes.to_string(),
         &parse_number::<u32>,
@@ -427,6 +449,7 @@ pub fn new_mandate(
     let delegation = field(
         ask,
         retry,
+        overrides,
         "Permiteți delegarea către sub-agenți? (da / nu)",
         "nu",
         &|s| match s {
@@ -461,7 +484,7 @@ pub fn new_mandate(
     mandate_detail(&id.to_string())?;
     say!(
         console::GRAY,
-        "  Porniți un agent: porneste agent_demo --mandat {id}\n"
+        "  Porniți un agent: porneste agent_ai --mandat {id} (model AI) sau agent_demo (programat)\n"
     );
     Ok(id)
 }
@@ -761,7 +784,7 @@ pub fn watch_step(id: u64, last: &mut u64) -> Result<usize, String> {
 // spune: conversația cu un agent
 
 /// `spune <PID> <mesaj>`: trimite mesajul agentului pe canalul lui de conversație
-/// și întoarce răspunsul (agenții actuali nu au model AI: răspund programat).
+/// și întoarce răspunsul (așteaptă cel mult 5 s).
 pub fn tell(arg: &str) -> Result<String, String> {
     let usage = "folosire: spune <PID> <mesaj>";
     let (pid_txt, text) = arg.trim().split_once(' ').ok_or(usage)?;
@@ -770,6 +793,51 @@ pub fn tell(arg: &str) -> Result<String, String> {
     if text.is_empty() {
         return Err(usage.to_string());
     }
+    tell_pid(pid, text, CHAT_TIMEOUT_NS, &mut || false)
+}
+
+/// `vorbeste <PID> <mesaj>`: ca `spune`, dar așteaptă răspunsul modelului (cel mult
+/// 180 s). Orice tastă anulează așteptarea: consola și oprirea de urgență rămân
+/// disponibile oricât ar dura modelul.
+pub fn talk(arg: &str) -> Result<String, String> {
+    let usage = "folosire: vorbeste <PID> <mesaj>";
+    let (pid_txt, text) = arg.trim().split_once(' ').ok_or(usage)?;
+    let pid = parse_id(pid_txt, "vorbeste <PID> <mesaj>")?;
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(usage.to_string());
+    }
+    say!(
+        console::GRAY,
+        "  (aștept răspunsul agentului; orice tastă anulează așteptarea)\n"
+    );
+    tell_pid(pid, text, 180_000_000_000, &mut || key_pressed())
+}
+
+/// O comandă de administrare trimisă agentului (`/istoric`, `/conversatie`, `/inchide`).
+pub fn agent_command(arg: &str, command: &str, usage: &str) -> Result<String, String> {
+    let pid = parse_id(arg, usage)?;
+    tell_pid(pid, command, 30_000_000_000, &mut || key_pressed())
+}
+
+/// O tastă apăsată anulează așteptarea (în imaginea de test nu există tastatură).
+fn key_pressed() -> bool {
+    #[cfg(not(feature = "qemu-exit"))]
+    {
+        crate::keyboard::poll().is_some()
+    }
+    #[cfg(feature = "qemu-exit")]
+    {
+        false
+    }
+}
+
+fn tell_pid(
+    pid: TaskId,
+    text: &str,
+    timeout_ns: u64,
+    abort: &mut dyn FnMut() -> bool,
+) -> Result<String, String> {
     let info = process::info(pid).ok_or_else(|| format!("nu există procesul {pid}"))?;
     let name = info.name;
     // Canalele agenților terminați se eliberează aici.
@@ -800,18 +868,30 @@ pub fn tell(arg: &str) -> Result<String, String> {
     }
     crate::klog!(Info, Services, "consolă → {name}#{pid}: {text}");
     let mut reply = [0u8; djenner_abi::ipc::PAYLOAD_MAX];
+    let mut aborted = false;
     let r = ipc::call_timeout(
         chat,
         djenner_abi::ipc::label::CHAT,
         text.as_bytes(),
         &mut reply,
-        CHAT_TIMEOUT_NS,
+        timeout_ns,
+        &mut || {
+            let a = abort();
+            aborted |= a;
+            a
+        },
     );
     let h = match r {
         Ok(h) => h,
+        Err(ErrorCode::Timeout) if aborted => {
+            return Err(format!(
+                "așteptarea a fost anulată; „{name}” își continuă lucrul"
+            ));
+        }
         Err(ErrorCode::Timeout) => {
             return Err(format!(
-                "„{name}” nu a răspuns în 5 s (poate nu citește mesajele acum)"
+                "„{name}” nu a răspuns în {} s (poate e ocupat sau nu citește mesajele)",
+                timeout_ns / 1_000_000_000
             ));
         }
         Err(ErrorCode::WouldBlock) => {
@@ -830,6 +910,183 @@ pub fn tell(arg: &str) -> Result<String, String> {
     say!(console::CYAN, "  {name}#{pid}: ");
     say!(console::WHITE, "{answer}\n");
     Ok(answer)
+}
+
+// ---------------------------------------------------------------------------
+// agenți AI (ADR-0011)
+
+/// `agenti`: agenții care rulează (programele care pornesc doar sub mandat).
+pub fn agents() {
+    let mut any = false;
+    for (pid, name, ..) in scheduler::list() {
+        let Some(i) = process::info(pid) else {
+            continue;
+        };
+        if i.status != Status::Running || process::launch_policy(name) != Some(Launch::NeedsMandate)
+        {
+            continue;
+        }
+        any = true;
+        let m = i.mandate.and_then(mandate::info);
+        let chat = CHATS.lock().contains_key(&pid);
+        say!(console::YELLOW, "  {pid:>4} ");
+        say!(console::WHITE, "{name:<16}");
+        match (i.mandate, m) {
+            (Some(id), Some(mi)) => say!(
+                console::CYAN,
+                " mandatul {id} „{}” · {}",
+                mi.name,
+                mandate::mode_ro(mi.rules.mode)
+            ),
+            _ => say!(console::GRAY, " fără mandat"),
+        }
+        if scheduler::is_paused(pid) {
+            say!(console::YELLOW, " · suspendat");
+        }
+        say!(
+            console::GRAY,
+            "{}\n",
+            if chat {
+                " · conversație: vorbeste/istoric"
+            } else {
+                ""
+            }
+        );
+    }
+    if !any {
+        say!(
+            console::GRAY,
+            "  niciun agent nu rulează (creați unul cu „agent nou”)\n"
+        );
+    }
+}
+
+/// Modelul servit de `llm`, din starea serviciului `ai`.
+fn served_model() -> Result<String, String> {
+    let (_, text) = services::call("ai", djenner_abi::ai::STATUS, &[])
+        .map_err(|_| "serviciul ai nu rulează".to_string())?;
+    text.split("model disponibil: ")
+        .nth(1)
+        .and_then(|r| r.split(" · ").next())
+        .map(ToString::to_string)
+        .ok_or_else(|| format!("modelul local nu este disponibil ({text})"))
+}
+
+/// `agent nou`: alege modelul, creează mandatul, pornește `agent_ai` și îi dă sarcina.
+pub fn agent_new(
+    ask: &mut dyn FnMut(&Question) -> Option<String>,
+    retry: bool,
+) -> Result<TaskId, String> {
+    let model = served_model()?;
+    say!(
+        console::CYAN,
+        "  Modelul AI disponibil în laborator: {model}\n"
+    );
+    loop {
+        let q = Question {
+            text: "Modelul AI",
+            default: model.clone(),
+        };
+        let ans = ask(&q).ok_or_else(|| "agentul nu a fost creat (anulat)".to_string())?;
+        let ans = ans.trim();
+        if ans.is_empty() || ans == model {
+            break;
+        }
+        let e = format!(
+            "doar „{model}” este servit acum; alt model se alege din DJENNER_MODEL al serviciului llm"
+        );
+        if !retry {
+            return Err(e);
+        }
+        say!(console::RED, "    {e}\n");
+    }
+    let id = new_mandate_with(
+        ask,
+        retry,
+        &[
+            ("Regimul (standard / autonom)", "autonom"),
+            (
+                "Domeniul de acces (ex. lucru,agenti; vezi „domenii”)",
+                "lucru,retea",
+            ),
+        ],
+    )?;
+    let has_net = mandate::info(id).is_some_and(|i| i.rules.scope.contains(Domain::LocalNetwork));
+    if !has_net {
+        say!(
+            console::YELLOW,
+            "  atenție: fără domeniul „retea”, agentul nu poate vorbi cu modelul (va raporta blocajul)\n"
+        );
+    }
+    let task = loop {
+        let q = Question {
+            text: "Sarcina agentului (în română)",
+            default: String::from("verifică dacă serverul llm răspunde și raportează"),
+        };
+        let ans = ask(&q).ok_or_else(|| "agentul nu a fost pornit (anulat)".to_string())?;
+        let t = if ans.trim().is_empty() {
+            q.default
+        } else {
+            ans.trim().to_string()
+        };
+        if t.chars().count() <= 500 {
+            break t;
+        }
+        if !retry {
+            return Err("sarcina are cel mult 500 de caractere".to_string());
+        }
+        say!(console::RED, "    sarcina are cel mult 500 de caractere\n");
+    };
+    let pid = start(&format!("agent_ai --mandat {id}"))?;
+    // Agentul confirmă imediat sarcina, apoi lucrează singur.
+    let end = time::uptime_ns() + 3_000_000_000;
+    let r = loop {
+        match tell_pid(
+            pid,
+            &format!("/sarcina {task}"),
+            CHAT_TIMEOUT_NS,
+            &mut || false,
+        ) {
+            Err(e) if e.contains("nu a răspuns") && time::uptime_ns() < end => {}
+            other => break other,
+        }
+    };
+    r?;
+    say!(
+        console::GRAY,
+        "  urmăriți: urmareste {id} · vorbeste {pid} <mesaj> · istoric {pid} · opreste {id}\n"
+    );
+    Ok(pid)
+}
+
+/// `ai`: starea serviciului AI și a modelului.
+pub fn ai_status() -> Result<(), String> {
+    let (_, text) = services::call("ai", djenner_abi::ai::STATUS, &[])
+        .map_err(|_| "serviciul ai nu rulează (nicio placă de rețea)".to_string())?;
+    say!(console::WHITE, "  {text}\n");
+    Ok(())
+}
+
+/// `ai model <gazdă> <port>`: adresa serverului de model (doar din consolă).
+pub fn ai_model(arg: &str) -> Result<(), String> {
+    let usage = "folosire: ai model <gazdă> <port> (ex. ai model llm 8080)";
+    let mut w = arg.split_whitespace();
+    let (Some(host), Some(port), None) = (w.next(), w.next(), w.next()) else {
+        return Err(usage.to_string());
+    };
+    let port: u16 = port.parse().map_err(|_| usage.to_string())?;
+    if port == 0 || host.len() > 64 {
+        return Err(usage.to_string());
+    }
+    let mut p = Vec::from(port.to_le_bytes());
+    p.extend_from_slice(host.as_bytes());
+    services::post("ai", djenner_abi::ai::CONFIG, &p)
+        .map_err(|e| format!("configurarea a eșuat: {}", e.description_ro()))?;
+    say!(
+        console::GREEN,
+        "  serviciul ai folosește acum {host}:{port}\n"
+    );
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------

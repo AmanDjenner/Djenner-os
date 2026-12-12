@@ -12,7 +12,7 @@ TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 ESP="$TARGET_DIR/esp"
 LOADER="${DJENNER_LOADER:-$TARGET_DIR/x86_64-unknown-uefi/release/djenner-boot.efi}"
 KERNEL="${DJENNER_KERNEL:-$TARGET_DIR/x86_64-unknown-none/release/djenner-kernel}"
-TIMEOUT_S="${DJENNER_QEMU_TIMEOUT:-60}"
+TIMEOUT_S="${DJENNER_QEMU_TIMEOUT:-400}"
 MODE=run
 [[ "${1:-}" == "--test" ]] && MODE=test
 

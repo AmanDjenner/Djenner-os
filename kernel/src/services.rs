@@ -86,6 +86,9 @@ pub fn start() -> Result<(), ErrorCode> {
             crate::pci::bind(nic.address, c);
         }
         crate::pci::start_delivery()?;
+        // Serviciul de comunicare AI (ADR-0011): vorbește cu modelul prin `retea`.
+        let directory = Cap::new(ObjectKind::Service, service_object::DIRECTORY, Rights::READ);
+        register("ai", "ai", Domain::LocalNetwork, alloc::vec![directory])?;
     }
     Ok(())
 }
@@ -165,6 +168,19 @@ pub fn call_bytes(name: &str, lbl: u32, payload: &[u8]) -> Result<Vec<u8>, Strin
         return Err(String::from_utf8_lossy(&buf).into_owned());
     }
     Ok(buf)
+}
+
+/// Trimite unui serviciu un mesaj al kernelului (expeditor 0), fără răspuns. Doar
+/// consola îl folosește (ex. configurarea serviciului `ai`); agenții nu pot trimite
+/// mesaje cu expeditorul 0.
+pub fn post(name: &str, lbl: u32, payload: &[u8]) -> Result<(), ErrorCode> {
+    let client = REGISTRY
+        .lock()
+        .iter()
+        .find(|e| e.name == name)
+        .map(|e| e.client)
+        .ok_or(ErrorCode::NotFound)?;
+    ipc::post(crate::cap::get(client)?, lbl, payload)
 }
 
 /// Statisticile întoarse de syscall-ul `SystemInfo`.

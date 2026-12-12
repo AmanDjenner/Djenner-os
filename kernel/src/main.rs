@@ -9,6 +9,7 @@
 
 extern crate alloc;
 
+mod aitests;
 mod apic;
 mod arch;
 mod cap;
@@ -141,6 +142,7 @@ pub extern "sysv64" fn kernel_entry(info: *const BootInfo) -> ! {
             usertests::TESTS,
             consoletests::TESTS,
             nettests::TESTS,
+            aitests::TESTS,
         ],
     );
     finish(ok)

@@ -7,7 +7,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 ISO="$TARGET_DIR/image/djenner-os-test.iso"
-TIMEOUT_S="${DJENNER_QEMU_TIMEOUT:-60}"
+TIMEOUT_S="${DJENNER_QEMU_TIMEOUT:-400}"
 
 "$ROOT/scripts/make-image.sh" --test
 

@@ -138,6 +138,33 @@ un agent care nu răspunde în 5 s.
 
 ![Conversație cu agent_demo](img/djenner-spune.png)
 
+## Rețea
+| Comandă | Ce face |
+|---|---|
+| `retea` | starea serviciului: adresă (DHCP), poartă, DNS, contoare |
+| `interfete` | placa de rețea (virtio-net, MAC, MSI-X) |
+| `ip` | adresa IPv4 |
+| `ping <adresă>` | 4 cereri ICMP (IP sau nume din laborator, ex. `ping llm`) |
+| `dns <domeniu>` | rezolvare prin DNS-ul laboratorului (internetul nu se rezolvă) |
+| `conexiuni` | conexiunile TCP deschise și procesele care le dețin |
+
+## Agenți AI (model local)
+| Comandă | Ce face |
+|---|---|
+| `ai` | starea serviciului AI: modelul servit, serverul, contoare |
+| `ai model <gazdă> <port>` | adresa serverului de model (doar din consolă) |
+| `agent nou` | asistent: modelul → mandatul (implicit autonom, `lucru,retea`) → sarcina; pornește `agent_ai` |
+| `agenti` | agenții care rulează, cu mandatul și regimul |
+| `vorbeste <PID> <mesaj>` | conversație; răspunde modelul (`[model] …`); orice tastă anulează așteptarea |
+| `istoric <PID>` | acțiunile executate efectiv, faptele verificate, ultimul raport |
+| `conversatie <PID>` | conversația administrator ↔ agent |
+| `inchide conversatie <PID>` | închide conversația și șterge contextul |
+
+Flux complet: `agent nou` → `urmareste <ID>` → `vorbeste <PID> …` → `istoric <PID>` →
+`jurnal` → `opreste <ID>`.
+
+![agent_ai cu model real](img/djenner-agent-ai.png)
+
 ## Ce apare pe ecran
 În consola interactivă, mesajele obișnuite ale agenților merg doar în jurnal (și pe portul
 serial), ca să nu acopere textul tastat. Le vedeți cu `jurnal` și `urmareste`, iar înaintea

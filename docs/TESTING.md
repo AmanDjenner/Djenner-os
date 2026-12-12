@@ -9,7 +9,7 @@
 
 `scripts/check.ps1` și `scripts/check.sh` rulează T1, T2 și T4 (inclusiv fmt/clippy/build pentru programele din `user/`).
 
-La v0.3 (rețea): **49 de teste T3** trec la fiecare pornire în QEMU (`docker compose run --rm qemu`), iar IMG-01 le rulează și din ISO.
+La v0.3 (rețea + AI): **57 de teste T3** trec la fiecare pornire în QEMU (`docker compose run --rm qemu`), iar IMG-01 le rulează și din ISO.
 
 ## Testele în QEMU (T3)
 * Kernelul compilat cu feature-ul `qemu-test` rulează testele interne și scrie pe portul de
@@ -23,7 +23,7 @@ La v0.3 (rețea): **49 de teste T3** trec la fiecare pornire în QEMU (`docker c
 
 | ID | Componentă | Test | Nivel | Stare |
 |---|---|---|---|---|
-| ABI-01…27 | `core/abi` | Round-trip-uri, limite, invarianți, layout stabil, numerele syscall-urilor (inclusiv `ProcessTerminate`), `SystemStats`, cuvintele-cheie ale domeniilor | T1 | **trec** (cu MND, CHAT, dispozitive și rețea: 41/41) |
+| ABI-01…27 | `core/abi` | Round-trip-uri, limite, invarianți, layout stabil, numerele syscall-urilor (inclusiv `ProcessTerminate`), `SystemStats`, cuvintele-cheie ale domeniilor | T1 | **trec** (cu MND, CHAT, dispozitive, rețea, AI, DACP: 43/43) |
 | MND-01…10 | `core/abi::mandate` | Mod Standard/Autonom: execuție în mandat, refuz în afara lui, domenii protejate, limite (inclusiv memorie și procese), oprire de urgență, delegare doar descrescătoare, forma binară | T1 | **trec (10/10)** |
 | ELF-01…05 | `core/elf` | Validarea executabilelor ELF64 (semnătură, arhitectură, limite segmente) | T1 | **trec (5/5)** |
 | ABI-NS | `core/abi` | Compilare `x86_64-unknown-none` și `x86_64-unknown-uefi` | T2 | **trece** |
@@ -48,6 +48,14 @@ La v0.3 (rețea): **49 de teste T3** trec la fiecare pornire în QEMU (`docker c
 | NET-05 | rețea (negativ) | Socket inexistent/străin, 5 cereri invalide, port închis, ping spre internet → refuzate | T3 | **trece** |
 | NET-06 | rețea | UDP: răspunsul DNS corespunde interogării (id, bit de răspuns); numele de internet nu se rezolvă (izolare) | T3 | **trece** |
 | NET-07 | rețea | DNS: `llm` (serverul de model al laboratorului) se rezolvă la IPv4 | T3 | **trece** (cere `docker compose up -d llm`) |
+| AI-01 | ai | Serviciul `ai` în inelul 3 ajunge la modelul real (`GET /v1/models`) | T3 | **trece** (model real) |
+| AI-02 | ai | Conversație în română cu modelul real: răspuns corect (capitala) și context păstrat | T3 | **trece** (model real) |
+| AI-03 | ai | Pas JSON impus de schemă: acțiunea aleasă de model aparține vocabularului închis | T3 | **trece** (model real) |
+| AI-04 | ai (negativ) | Conversație străină/inexistentă refuzată; cereri invalide refuzate; model deconectat (port greșit) → eroare în română, apoi revenire | T3 | **trece** |
+| AI-05 | ai (negativ) | Pierderea rețelei spre model (gazdă care nu răspunde): eroare după ~5 s, fără blocaj; revenire după restabilire | T3 | **trece** |
+| AGT-01 | agent AI | `agent nou` (autonom, lucru+rețea) → modelul alege `ping llm` → kernelul verifică → executată → raport; `vorbeste` primește răspunsul modelului | T3 | **trece** (model real) |
+| AGT-02 | agent AI (negativ) | Mandat fără „rețea”: kernelul refuză conectarea la `ai`; agentul raportează blocajul | T3 | **trece** |
+| AGT-03 | agent AI | Oprire de urgență în timpul unei cereri către model: agentul oprit, serviciul `ai` funcțional | T3 | **trece** (model real) |
 | MEM-01 (rev.) | memorie | Măsurătoarea globală a cadrelor rulează fără preempțiune (serviciul `retea` lucrează în paralel) | T3 | **trece** |
 | IPC-04 | ipc | Regresie: după eliberarea unui capăt, capătul rămas nu mai închide canalul nou care îi refolosește locul în tabel (8 runde; eșua înainte de corecție, cauza unui eșec intermitent al SVC-01) | T3 | **trece** |
 | CHAT-01 | consolă | `spune <PID>`: răspuns programat de la agentul întrebat, al doilea agent pe canalul lui, conversația în jurnal; sub-agent fără canal, argumente greșite, PID inexistent, agent suspendat → refuz; după reluare răspunde; oprirea mandatului închide conversația | T3 | **trece** |

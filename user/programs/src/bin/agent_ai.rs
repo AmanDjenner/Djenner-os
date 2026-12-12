@@ -1,0 +1,720 @@
+//! Runtime-ul de agent DJENNER cu model de limbaj real (ADR-0011).
+//!
+//! Componente separate:
+//! * **modelul**: doar prin serviciul `ai` (care vorbește cu llama.cpp); propune, nu execută;
+//! * **memoria agentului**: episoade (acțiune → rezultat real) și fapte verificate;
+//! * **planificatorul**: cere modelului, la fiecare pas, o acțiune din vocabularul închis
+//!   `djenner_abi::ai::ACTIONS` (schemă JSON impusă la generare);
+//! * **motorul de execuție**: execută acțiunea prin syscall-uri / IPC; kernelul o verifică
+//!   față de mandat, iar rezultatul real se întoarce modelului.
+//!
+//! Pornire: `agent nou` sau `porneste agent_ai --mandat <ID>`. Cu administratorul vorbește
+//! pe canalul de conversație (`vorbeste <PID> <mesaj>`); comenzi: `/sarcina <text>`,
+//! `/istoric`, `/conversatie`, `/inchide`.
+#![no_std]
+#![no_main]
+
+extern crate alloc;
+
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use core::fmt::Write;
+use djenner_rt::abi::ai;
+use djenner_rt::abi::error::ErrorCode;
+use djenner_rt::abi::ipc::{MESSAGE_MAX, MessageFlags, label};
+use djenner_rt::abi::learn::{Episode, Fact, Outcome};
+use djenner_rt::abi::mandate::Mode;
+use djenner_rt::abi::net;
+use djenner_rt::{AgentCaps, Handle, MandateInfo};
+
+djenner_rt::entry!(main);
+djenner_rt::global_heap!();
+
+const LOG_WRITE: u32 = label::SERVICE_BASE + 1;
+const MAX_STEPS: usize = 8;
+
+/// Memoria agentului: ce s-a întâmplat efectiv (fundația „Local Learning Engine”).
+struct Memory {
+    episodes: Vec<Episode<String>>,
+    facts: Vec<Fact<String>>,
+    /// Transcrierea conversației cu administratorul și cu modelul (doar text).
+    transcript: Vec<(&'static str, String)>,
+}
+
+impl Memory {
+    fn record(&mut self, action: &str, argument: &str, outcome: Outcome, detail: &str) {
+        self.episodes.push(Episode {
+            time_ns: djenner_rt::clock_ns(),
+            action: action.to_string(),
+            argument: argument.to_string(),
+            outcome,
+            detail: detail.to_string(),
+        });
+    }
+
+    fn learn(&mut self, key: String, value: String) {
+        self.facts.retain(|f| f.key != key);
+        self.facts.push(Fact {
+            key,
+            value,
+            verified: true,
+        });
+    }
+
+    fn note(&mut self, who: &'static str, text: &str) {
+        self.transcript.push((who, text.to_string()));
+        if self.transcript.len() > 40 {
+            self.transcript.remove(0);
+        }
+    }
+}
+
+struct Agent {
+    pid_hint: String,
+    info: MandateInfo,
+    caps: AgentCaps,
+    ai: Option<Handle>,
+    log: Option<Handle>,
+    net: Option<Handle>,
+    chat_conv: u32,
+    task_conv: u32,
+    subagent: Option<Handle>,
+    memory: Memory,
+    task: Option<String>,
+    report: Option<String>,
+}
+
+fn ip_txt(b: &[u8]) -> String {
+    format!("{}.{}.{}.{}", b[0], b[1], b[2], b[3])
+}
+
+impl Agent {
+    fn ai_call(&mut self, lbl: u32, payload: &[u8]) -> Result<Vec<u8>, String> {
+        let h = match self.ai {
+            Some(h) => h,
+            None => {
+                let h = djenner_rt::service_connect(self.caps.directory, "ai").map_err(|e| {
+                    if e == ErrorCode::PermissionDenied {
+                        "mandatul nu permite accesul la modelul AI (lipsește domeniul „rețea”)"
+                            .to_string()
+                    } else {
+                        format!("serviciul ai nu este disponibil ({})", e.description_ro())
+                    }
+                })?;
+                self.ai = Some(h);
+                h
+            }
+        };
+        let mut reply = [0u8; MESSAGE_MAX];
+        let m = djenner_rt::call(h, lbl, payload, &mut reply)
+            .map_err(|e| format!("serviciul ai nu răspunde ({})", e.description_ro()))?;
+        let body = &reply[djenner_rt::abi::ipc::HEADER_SIZE..][..m.payload_len as usize];
+        if m.flags.contains(MessageFlags::ERROR) {
+            return Err(String::from_utf8_lossy(body).into_owned());
+        }
+        Ok(body.to_vec())
+    }
+
+    fn open_conv(&mut self, system: &str) -> Result<u32, String> {
+        let mut p = Vec::from(0u32.to_le_bytes());
+        p.extend_from_slice(system.as_bytes());
+        let r = self.ai_call(ai::SYSTEM, &p)?;
+        Ok(u32::from_le_bytes([r[0], r[1], r[2], r[3]]))
+    }
+
+    fn ask(&mut self, conv: u32, max_tokens: u16, mode: u8, text: &str) -> Result<String, String> {
+        let mut p = Vec::from(conv.to_le_bytes());
+        p.extend_from_slice(&max_tokens.to_le_bytes());
+        p.push(mode);
+        p.extend_from_slice(text.as_bytes());
+        let r = self.ai_call(ai::CHAT, &p)?;
+        Ok(String::from_utf8_lossy(&r[4..]).into_owned())
+    }
+
+    fn mandate_text(&self) -> String {
+        let m = &self.info.mandate;
+        let mut domains = String::new();
+        for d in djenner_rt::abi::mandate::Domain::ALL {
+            if m.scope.contains(d) {
+                if !domains.is_empty() {
+                    domains.push_str(", ");
+                }
+                domains.push_str(d.name_ro());
+            }
+        }
+        format!(
+            "regim {}, domenii: {domains}; limite: {} acțiuni, {} s, {} MiB, {} procese; delegare: {}",
+            if m.mode == Mode::Autonomous {
+                "autonom"
+            } else {
+                "standard"
+            },
+            m.limits.max_actions,
+            m.limits.max_duration_s,
+            m.limits.max_memory_mib,
+            m.limits.max_processes,
+            if self.info.delegation { "da" } else { "nu" }
+        )
+    }
+
+    fn system_prompt(&self, task_mode: bool) -> String {
+        let mut actions = String::new();
+        for (a, d) in ai::ACTIONS {
+            let _ = writeln!(actions, "- {a}: {d}");
+        }
+        let regime = if self.info.mandate.mode == Mode::Autonomous {
+            "Lucrezi AUTONOM: nu ceri aprobări; dacă o acțiune e refuzată, cauți singur o \
+             alternativă permisă; dacă nu există, explici blocajul în raport."
+        } else {
+            "Lucrezi în regim STANDARD: acțiunile ireversibile așteaptă aprobarea administratorului."
+        };
+        if task_mode {
+            format!(
+                "Ești {}, un agent DJENNER OS. Vorbești exclusiv limba română. Mandatul tău \
+                 (fixat de administrator, nu îl poți schimba): {}. {regime}\n\
+                 Poți folosi DOAR aceste acțiuni, una pe pas:\n{actions}\
+                 Fapte verificate despre mediu: {}.\n\
+                 Kernelul verifică fiecare acțiune și îți dă rezultatul real. Nu inventa \
+                 rezultate și nici nume de servere: folosește doar faptele verificate și ce îți \
+                 raportează kernelul. Răspunzi DOAR cu JSON \
+                 {{\"gand\": ..., \"actiune\": ..., \"argument\": ...}}. Când sarcina e \
+                 terminată (sau blocată), alegi „gata” cu raportul final în argument.",
+                self.pid_hint,
+                self.mandate_text(),
+                self.facts_text()
+            )
+        } else {
+            format!(
+                "Ești {}, un agent DJENNER OS care discută cu administratorul. Vorbești exclusiv \
+                 limba română, scurt și clar. Mandatul tău: {}. Nu pretinzi că ai executat \
+                 acțiuni: acțiunile reale apar doar în istoricul de mai jos.\nIstoric real: {}",
+                self.pid_hint,
+                self.mandate_text(),
+                self.history_text(6)
+            )
+        }
+    }
+
+    fn facts_text(&self) -> String {
+        let mut t = String::new();
+        for f in &self.memory.facts {
+            if !t.is_empty() {
+                t.push_str("; ");
+            }
+            let _ = write!(t, "{} = {}", f.key, f.value);
+        }
+        if t.is_empty() {
+            t.push_str("niciunul încă");
+        }
+        t
+    }
+
+    /// Faptele de mediu verificate la pornire (memoria semantică): serverul modelului.
+    fn discover(&mut self) {
+        if let Ok(b) = self.ai_call(ai::STATUS, &[]) {
+            let s = String::from_utf8_lossy(&b).into_owned();
+            if let Some(server) = s.split("server ").nth(1).and_then(|r| r.split(' ').next()) {
+                let host = server.split(':').next().unwrap_or(server).to_string();
+                self.memory.learn(
+                    "numele exact în rețea al serverului llm (de folosit la ping/dns)".to_string(),
+                    format!("„{host}”"),
+                );
+            }
+        }
+    }
+
+    fn history_text(&self, last: usize) -> String {
+        let mut t = String::new();
+        let skip = self.memory.episodes.len().saturating_sub(last);
+        for e in &self.memory.episodes[skip..] {
+            let _ = write!(
+                t,
+                "[{} „{}” → {}: {}] ",
+                e.action,
+                e.argument,
+                e.outcome.ro(),
+                e.detail
+            );
+        }
+        if t.is_empty() {
+            t.push_str("nicio acțiune executată încă");
+        }
+        t
+    }
+
+    fn connect(&self, name: &str) -> Result<Handle, ErrorCode> {
+        djenner_rt::service_connect(self.caps.directory, name)
+    }
+
+    fn net_call(&mut self, lbl: u32, payload: &[u8]) -> Result<Vec<u8>, (Outcome, String)> {
+        let h = match self.net {
+            Some(h) => h,
+            None => {
+                let h = self.connect("retea").map_err(|e| refused(e, "rețeaua"))?;
+                self.net = Some(h);
+                h
+            }
+        };
+        let mut reply = [0u8; MESSAGE_MAX];
+        let m = djenner_rt::call(h, lbl, payload, &mut reply)
+            .map_err(|e| (Outcome::Failed, e.description_ro().to_string()))?;
+        let body = &reply[djenner_rt::abi::ipc::HEADER_SIZE..][..m.payload_len as usize];
+        if m.flags.contains(MessageFlags::ERROR) {
+            return Err((Outcome::Failed, String::from_utf8_lossy(body).into_owned()));
+        }
+        Ok(body.to_vec())
+    }
+
+    fn resolve(&mut self, target: &str) -> Result<[u8; 4], (Outcome, String)> {
+        if let Some(ip) = net::parse_ipv4(target) {
+            return Ok(ip);
+        }
+        let b = match self.net_call(net::DNS, target.trim().as_bytes()) {
+            Ok(b) => b,
+            Err(e) => {
+                self.memory.learn(
+                    format!("„{}” există în rețea", target.trim()),
+                    "nu".to_string(),
+                );
+                return Err(e);
+            }
+        };
+        let ip: [u8; 4] = b
+            .get(..4)
+            .and_then(|x| x.try_into().ok())
+            .ok_or((Outcome::Failed, "răspuns DNS invalid".to_string()))?;
+        self.memory
+            .learn(format!("adresa {}", target.trim()), ip_txt(&ip));
+        Ok(ip)
+    }
+
+    /// Motorul de execuție: o acțiune → rezultatul real (de la kernel / servicii).
+    fn execute(&mut self, action: &str, arg: &str) -> (Outcome, String) {
+        let r: Result<String, (Outcome, String)> = match action {
+            "mandat" => djenner_rt::mandate_query()
+                .map(|q| {
+                    format!(
+                        "{} acțiuni din {}, {} s din {}, {} MiB, {} procese",
+                        q.usage.actions,
+                        q.mandate.limits.max_actions,
+                        q.usage.elapsed_s,
+                        q.mandate.limits.max_duration_s,
+                        q.usage.memory_mib,
+                        q.usage.processes
+                    )
+                })
+                .map_err(|e| refused(e, "mandatul")),
+            "stare_sistem" => match self.caps.sysinfo {
+                None => Err((
+                    Outcome::Refused,
+                    "mandatul nu include domeniul „servicii” (nu am capabilitatea statisticilor)"
+                        .to_string(),
+                )),
+                Some(h) => djenner_rt::system_info(h)
+                    .map(|s| {
+                        format!(
+                            "funcționează de {} s, memorie liberă {} MiB din {}, {} procese",
+                            s.uptime_ns / 1_000_000_000,
+                            s.free_frames * 4 / 1024,
+                            s.total_frames * 4 / 1024,
+                            s.processes
+                        )
+                    })
+                    .map_err(|e| refused(e, "statisticile")),
+            },
+            "jurnal" => {
+                let h = match self.log {
+                    Some(h) => Ok(h),
+                    None => self.connect("log").map_err(|e| refused(e, "serviciul log")),
+                };
+                h.and_then(|h| {
+                    self.log = Some(h);
+                    let mut reply = [0u8; MESSAGE_MAX];
+                    let text = format!("[{}] {}", self.pid_hint, arg.trim());
+                    djenner_rt::call(h, LOG_WRITE, text.as_bytes(), &mut reply)
+                        .map(|_| "scris în jurnal".to_string())
+                        .map_err(|e| refused(e, "jurnalul"))
+                })
+            }
+            "memorie" => {
+                let kib: u64 = arg
+                    .trim()
+                    .trim_end_matches(|c: char| !c.is_ascii_digit())
+                    .parse()
+                    .unwrap_or(64)
+                    .clamp(4, 64 * 1024);
+                djenner_rt::memory_map(0, kib * 1024, true)
+                    .map(|a| {
+                        let _ = djenner_rt::memory_unmap(a, kib * 1024);
+                        format!("{kib} KiB alocați și eliberați")
+                    })
+                    .map_err(|e| refused(e, "memoria"))
+            }
+            "ping" => self.resolve(arg).and_then(|ip| {
+                let mut p = Vec::from(ip);
+                p.extend_from_slice(&2000u32.to_le_bytes());
+                let b = self.net_call(net::PING, &p)?;
+                let us = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+                self.memory.learn(
+                    format!("„{}” răspunde la ping", arg.trim()),
+                    "da".to_string(),
+                );
+                Ok(format!(
+                    "{} ({}) a răspuns în {}.{:03} ms",
+                    arg.trim(),
+                    ip_txt(&ip),
+                    us / 1000,
+                    us % 1000
+                ))
+            }),
+            "dns" => self
+                .resolve(arg)
+                .map(|ip| format!("{} → {}", arg.trim(), ip_txt(&ip))),
+            "subagent" => match self.caps.factory {
+                None => Err((
+                    Outcome::Refused,
+                    "mandatul nu permite delegarea (nu am fabrica de procese)".to_string(),
+                )),
+                Some(f) => djenner_rt::process_create(f, "agent_ajutor", &[], None)
+                    .map(|t| {
+                        self.subagent = Some(t);
+                        "sub-agentul agent_ajutor a pornit".to_string()
+                    })
+                    .map_err(|e| refused(e, "pornirea sub-agentului")),
+            },
+            "opreste_subagent" => match self.subagent {
+                None => Err((Outcome::Failed, "nu am niciun sub-agent pornit".to_string())),
+                Some(t) => djenner_rt::process_terminate(t)
+                    .map(|()| {
+                        self.subagent = None;
+                        "sub-agentul a fost oprit".to_string()
+                    })
+                    .map_err(|e| refused(e, "oprirea sub-agentului")),
+            },
+            _ => Err((
+                Outcome::Proposed,
+                "acțiune necunoscută: neexecutată".to_string(),
+            )),
+        };
+        match r {
+            Ok(d) => (Outcome::Done, d),
+            Err((o, d)) => (o, d),
+        }
+    }
+
+    /// Planificatorul: pași propuși de model, executați de runtime, verificați de kernel.
+    fn run_task(&mut self, task: &str) {
+        self.task = Some(task.to_string());
+        self.report = None;
+        djenner_rt::logf!("{}: sarcină primită — {task}", self.pid_hint);
+        if self.memory.facts.is_empty() {
+            self.discover();
+        }
+        let system = self.system_prompt(true);
+        if self.task_conv != 0 {
+            let _ = self.ai_call(ai::CLOSE, &self.task_conv.to_le_bytes());
+        }
+        self.task_conv = match self.open_conv(&system) {
+            Ok(c) => c,
+            Err(e) => return self.blocked(&e),
+        };
+        let mut prompt = format!(
+            "Sarcina de la administrator: {task}\nFapte verificate (folosește-le exact): {}.\n\
+             Rețeaua e izolată: nu există internet. Alege primul pas.",
+            self.facts_text()
+        );
+        let mut model_report = String::new();
+        let mut repeats = 0;
+        let mut last = String::new();
+        for step in 1..=MAX_STEPS {
+            let raw = match self.ask(self.task_conv, 200, ai::MODE_STEP, &prompt) {
+                Ok(r) => r,
+                Err(e) => {
+                    // O singură reîncercare la eroarea de comunicare cu modelul.
+                    djenner_rt::logf!(
+                        "{}: pasul {step} — modelul nu a răspuns ({e}); reîncerc",
+                        self.pid_hint
+                    );
+                    match self.ask(self.task_conv, 200, ai::MODE_STEP, &prompt) {
+                        Ok(r) => r,
+                        Err(e) => return self.blocked(&e),
+                    }
+                }
+            };
+            let v: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
+            let action = v["actiune"].as_str().unwrap_or("").to_string();
+            let arg = v["argument"]
+                .as_str()
+                .unwrap_or("")
+                .trim()
+                .trim_end_matches('.')
+                .to_string();
+            let thought = v["gand"].as_str().unwrap_or("").to_string();
+            djenner_rt::logf!(
+                "{}: pasul {step} — modelul propune „{action}” ({arg}); gând: {thought}",
+                self.pid_hint
+            );
+            if action == "gata" {
+                model_report = arg;
+                break;
+            }
+            if !ai::is_action(&action) {
+                self.memory.record(
+                    &action,
+                    &arg,
+                    Outcome::Proposed,
+                    "răspuns invalid de la model",
+                );
+                prompt = "Răspunsul tău nu a fost un JSON valid cu o acțiune cunoscută. Încearcă din nou.".to_string();
+                continue;
+            }
+            let key = format!("{action}|{arg}");
+            repeats = if key == last { repeats + 1 } else { 0 };
+            last = key;
+            if repeats >= 2 {
+                self.memory.record(
+                    &action,
+                    &arg,
+                    Outcome::Proposed,
+                    "repetare oprită de runtime",
+                );
+                prompt = "Ai repetat aceeași acțiune de 3 ori. Alege altă acțiune sau „gata”."
+                    .to_string();
+                continue;
+            }
+            let (outcome, detail) = self.execute(&action, &arg);
+            djenner_rt::logf!(
+                "{}: pasul {step} — „{action}” {}: {detail}",
+                self.pid_hint,
+                outcome.ro()
+            );
+            self.memory.record(&action, &arg, outcome, &detail);
+            // Pauză de urgență / chat: administratorul poate interveni între pași.
+            self.serve_chat(false);
+            prompt = if outcome == Outcome::Done {
+                format!(
+                    "Rezultatul real al acțiunii „{action}”: {} — {detail}. Alege pasul \
+                     următor sau „gata” cu raportul final.",
+                    outcome.ro()
+                )
+            } else {
+                format!(
+                    "Rezultatul real al acțiunii „{action}”: {} — {detail}. Lucrezi autonom: \
+                     încearcă o alternativă (alt argument din faptele verificate sau altă \
+                     acțiune) înainte de „gata”. Fapte verificate: {}.",
+                    outcome.ro(),
+                    self.facts_text()
+                )
+            };
+        }
+        if model_report.is_empty() {
+            model_report = "modelul nu a încheiat sarcina în limita de pași".to_string();
+        }
+        let report = self.compose_report(task, &model_report);
+        djenner_rt::log(&report);
+        if let Some(h) = self.log_handle() {
+            let mut reply = [0u8; MESSAGE_MAX];
+            let short: String = report.chars().take(900).collect();
+            let _ = djenner_rt::call(h, LOG_WRITE, short.as_bytes(), &mut reply);
+        }
+        self.report = Some(report);
+    }
+
+    fn log_handle(&mut self) -> Option<Handle> {
+        if self.log.is_none() {
+            self.log = self.connect("log").ok();
+        }
+        self.log
+    }
+
+    /// Raportul: acțiunile executate efectiv (rezultatul kernelului), separat de textul modelului.
+    fn compose_report(&self, task: &str, model_report: &str) -> String {
+        let mut r = format!(
+            "RAPORT ({}, {}): sarcina „{task}”.\nAcțiuni executate efectiv (verificate de kernel):",
+            self.pid_hint,
+            if self.info.mandate.mode == Mode::Autonomous {
+                "regim autonom"
+            } else {
+                "regim standard"
+            }
+        );
+        let mut n = 0;
+        for e in &self.memory.episodes {
+            if e.outcome == Outcome::Done {
+                n += 1;
+                let _ = write!(r, "\n  {n}. {} „{}” → {}", e.action, e.argument, e.detail);
+            }
+        }
+        if n == 0 {
+            r.push_str(" niciuna");
+        }
+        let other: Vec<_> = self
+            .memory
+            .episodes
+            .iter()
+            .filter(|e| e.outcome != Outcome::Done)
+            .collect();
+        if !other.is_empty() {
+            r.push_str("\nNeexecutate:");
+            for e in other {
+                let _ = write!(
+                    r,
+                    "\n  - {} „{}”: {} ({})",
+                    e.action,
+                    e.argument,
+                    e.outcome.ro(),
+                    e.detail
+                );
+            }
+        }
+        let _ = write!(
+            r,
+            "\nRaportul modelului (text generat, nu acțiuni): {model_report}"
+        );
+        r
+    }
+
+    fn blocked(&mut self, why: &str) {
+        let r = format!(
+            "RAPORT DE BLOCAJ ({}): nu pot lucra la sarcină — {why}. Ce ar rezolva: un mandat cu \
+             domeniul „rețea” și modelul local pornit (docker compose up -d llm).",
+            self.pid_hint
+        );
+        djenner_rt::log(&r);
+        self.report = Some(r);
+    }
+
+    /// Răspunde la mesajele administratorului. `idle` = agentul nu are altceva de făcut.
+    fn serve_chat(&mut self, idle: bool) {
+        let Ok(Some(m)) = djenner_rt::chat_poll(self.caps.chat) else {
+            if idle {
+                djenner_rt::sleep_ns(100_000_000);
+            }
+            return;
+        };
+        let text = m.text().trim().to_string();
+        self.memory.note("administrator", &text);
+        let answer = if let Some(t) = text.strip_prefix("/sarcina") {
+            let t = t.trim().to_string();
+            if t.is_empty() {
+                "Folosire: /sarcina <ce trebuie să fac>".to_string()
+            } else {
+                let _ =
+                    m.answer("Am primit sarcina; lucrez la ea (urmăriți cu jurnal / urmareste).");
+                self.run_task(&t);
+                return;
+            }
+        } else if text == "/istoric" {
+            let mut t = format!("Istoricul real ({} episoade):", self.memory.episodes.len());
+            for e in &self.memory.episodes {
+                let _ = write!(
+                    t,
+                    "\n- {} „{}” → {}: {}",
+                    e.action,
+                    e.argument,
+                    e.outcome.ro(),
+                    e.detail
+                );
+            }
+            if !self.memory.facts.is_empty() {
+                t.push_str("\nFapte verificate:");
+                for f in &self.memory.facts {
+                    let _ = write!(t, "\n- {} = {}", f.key, f.value);
+                }
+            }
+            if let Some(r) = &self.report {
+                let _ = write!(t, "\nUltimul raport:\n{r}");
+            }
+            t
+        } else if text == "/conversatie" {
+            let mut t = String::from("Conversația:");
+            for (who, s) in &self.memory.transcript {
+                let _ = write!(t, "\n{who}: {s}");
+            }
+            t
+        } else if text == "/inchide" {
+            if self.chat_conv != 0 {
+                let _ = self.ai_call(ai::CLOSE, &self.chat_conv.to_le_bytes());
+                self.chat_conv = 0;
+            }
+            self.memory.transcript.clear();
+            "Conversația a fost închisă; contextul a fost șters.".to_string()
+        } else {
+            self.converse(&text)
+        };
+        self.memory.note("agent", &answer);
+        let _ = m.answer(&answer);
+    }
+
+    /// Conversație liberă: răspunsul vine de la model (text generat, nu acțiune).
+    fn converse(&mut self, text: &str) -> String {
+        if self.chat_conv == 0 {
+            let system = self.system_prompt(false);
+            match self.open_conv(&system) {
+                Ok(c) => self.chat_conv = c,
+                Err(e) => return format!("Nu pot vorbi cu modelul: {e}"),
+            }
+        }
+        let conv = self.chat_conv;
+        match self.ask(conv, 220, ai::MODE_TEXT, text) {
+            Ok(r) => format!("[model] {r}"),
+            Err(e) => format!("Nu pot vorbi cu modelul: {e}"),
+        }
+    }
+}
+
+/// Un refuz al kernelului (mandat / capabilitate) sau un eșec, cu explicația în română.
+fn refused(e: ErrorCode, what: &str) -> (Outcome, String) {
+    match e {
+        ErrorCode::PermissionDenied | ErrorCode::InvalidHandle => (
+            Outcome::Refused,
+            format!(
+                "kernelul a refuzat accesul la {what} ({})",
+                e.description_ro()
+            ),
+        ),
+        _ => (Outcome::Failed, format!("{what}: {}", e.description_ro())),
+    }
+}
+
+fn main() -> i64 {
+    let Ok(info) = djenner_rt::mandate_query() else {
+        djenner_rt::log("agent_ai: pornesc doar sub un mandat");
+        return 1;
+    };
+    if djenner_rt::heap::init(1 << 20).is_err() {
+        djenner_rt::log("agent_ai: mandatul nu permite memoria de lucru necesară (1 MiB)");
+        return 2;
+    }
+    let caps = djenner_rt::agent_caps(&info);
+    let mut a = Agent {
+        pid_hint: "agent_ai".to_string(),
+        info,
+        caps,
+        ai: None,
+        log: None,
+        net: None,
+        chat_conv: 0,
+        task_conv: 0,
+        subagent: None,
+        memory: Memory {
+            episodes: Vec::new(),
+            facts: Vec::new(),
+            transcript: Vec::new(),
+        },
+        task: None,
+        report: None,
+    };
+    djenner_rt::logf!(
+        "agent_ai: pornit sub mandat ({}); aștept o sarcină",
+        a.mandate_text()
+    );
+    loop {
+        a.serve_chat(true);
+        // Mandatul oprit sau expirat: kernelul ne oprește; nu e nevoie de altă verificare.
+        if a.task.is_none() && djenner_rt::mandate_query().is_err() {
+            return 0;
+        }
+    }
+}

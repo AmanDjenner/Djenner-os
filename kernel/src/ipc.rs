@@ -435,6 +435,7 @@ pub fn call_timeout(
     payload: &[u8],
     reply: &mut [u8],
     timeout_ns: u64,
+    abort: &mut dyn FnMut() -> bool,
 ) -> Result<MessageHeader, ErrorCode> {
     if c.kind != ObjectKind::Channel || !c.rights.contains(Rights::SEND) {
         return Err(ErrorCode::PermissionDenied);
@@ -457,6 +458,7 @@ pub fn call_timeout(
     let deadline = crate::time::uptime_ns() + timeout_ns;
     let r = loop {
         match recv_endpoint(mine, reply, Wait::No) {
+            Err(ErrorCode::WouldBlock) if abort() => break Err(ErrorCode::Timeout),
             Err(ErrorCode::WouldBlock) if crate::time::uptime_ns() < deadline => {
                 scheduler::sleep_until(crate::time::uptime_ns() + 10_000_000);
             }

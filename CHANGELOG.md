@@ -2,6 +2,24 @@
 
 Doar ce a fost verificat apare ca „gata”. Detaliile testelor: docs/TESTING.md.
 
+## v0.3 (în lucru) — etapa B: comunicare AI cu model real (verificat în QEMU)
+### Adăugat
+* Serviciul `ai` în inelul 3 (ADR-0011): client HTTP peste `retea` spre llama.cpp
+  (`llm:8080`, compatibil OpenAI); conversații separate pe (PID, număr); context limitat;
+  pas JSON impus de schemă (`response_format`); erori în română; `CONFIG` doar de la kernel.
+* Runtime-ul de agent `agent_ai` (sub mandat): planificator ReAct cu vocabular închis,
+  motor de execuție prin syscall/IPC verificate de kernel, memorie episodică și semantică,
+  reîncercare/alternative, raport care separă acțiunile executate de textul modelului.
+* ABI: `djenner_abi::ai`, `djenner_abi::learn`, `djenner_abi::dacp` (formatul DACP v1).
+* Consola: `agent nou` (model → mandat → sarcină), `agenti`, `vorbeste`, `istoric`,
+  `conversatie`, `inchide conversatie`, `ai`, `ai model <gazdă> <port>`.
+* Teste cu modelul real: AI-01…AI-05, AGT-01…AGT-03 (57 de teste T3, ABI 43).
+* Docs: AI_RUNTIME.md (inclusiv instalarea llama.cpp pe Windows), AGENT_COMMUNICATION.md,
+  SECURITY_MODEL.md; termenul testelor QEMU: 400 s.
+
+### Neimplementat încă
+* Schimbul DACP efectiv între agenți; streaming; persistența memoriei.
+
 ## v0.3 (în lucru) — etapa A: rețea (verificat în QEMU)
 ### Adăugat
 * Kernel: enumerare PCI, BAR-uri, MSI-X, firul „livrare-irq”; capabilitatea `Device`;

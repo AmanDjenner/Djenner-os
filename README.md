@@ -34,6 +34,10 @@ sistem controlat (fără GPU obligatoriu), administrat în limba română.
 | [docs/CONSOLE.md](docs/CONSOLE.md) | Consola de administrare: comenzi, mandate, agenți, exemple |
 | [docs/adr/](docs/adr/) | Deciziile arhitecturale |
 | [ai/protocol/DACP.md](ai/protocol/DACP.md) | Protocolul de comunicare între agenți |
+| [docs/NETWORK_ARCHITECTURE.md](docs/NETWORK_ARCHITECTURE.md) | Driverul virtio-net, stiva de rețea, laboratorul izolat |
+| [docs/AI_RUNTIME.md](docs/AI_RUNTIME.md) | Serviciul AI, modelul local (llama.cpp), runtime-ul de agent, instalarea pe Windows |
+| [docs/AGENT_COMMUNICATION.md](docs/AGENT_COMMUNICATION.md) | Conversația cu agenții, serviciul `ai`, DACP |
+| [docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md) | Ce nu poate face un agent AI și ce îl împiedică |
 | [docs/AUTONOMY.md](docs/AUTONOMY.md) | Mod Standard / Mod Autonom: mandate, domenii protejate, oprire de urgență |
 
 ## Pornire rapidă

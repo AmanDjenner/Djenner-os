@@ -93,6 +93,24 @@ const COMMANDS: &[(&str, &str)] = &[
     ("ping <adresa|nume>", "4 cereri ICMP echo"),
     ("dns <domeniu>", "rezolvă un nume (DNS)"),
     ("conexiuni", "conexiunile TCP deschise"),
+    ("Agenți AI (model local)", ""),
+    ("agent nou", "model + mandat + sarcină → pornește agent_ai"),
+    ("agenti", "agenții care rulează"),
+    (
+        "vorbeste <PID> <mesaj>",
+        "conversație cu agentul (răspunde modelul)",
+    ),
+    (
+        "istoric <PID>",
+        "ce a executat efectiv agentul (și ce doar a propus)",
+    ),
+    ("conversatie <PID>", "conversația cu agentul"),
+    (
+        "inchide conversatie <PID>",
+        "închide conversația, șterge contextul",
+    ),
+    ("ai", "starea serviciului AI și a modelului"),
+    ("ai model <gazdă> <port>", "adresa serverului de model"),
     ("Mandate și agenți", ""),
     ("mandat nou", "creează un mandat (asistent cu întrebări)"),
     ("mandate", "lista mandatelor"),
@@ -373,6 +391,25 @@ pub fn execute(line: &str) -> bool {
         "ping" => report(admin::net_ping(arg)),
         "dns" => report(admin::net_dns(arg)),
         "conexiuni" => report(admin::net_connections()),
+        "agenti" => admin::agents(),
+        "agent" if arg == "nou" => new_agent(),
+        "vorbeste" => report(admin::talk(arg).map(|_| ())),
+        "istoric" => report(admin::agent_command(arg, "/istoric", "istoric <PID>").map(|_| ())),
+        "conversatie" => {
+            report(admin::agent_command(arg, "/conversatie", "conversatie <PID>").map(|_| ()))
+        }
+        "inchide" if arg.starts_with("conversatie") => report(
+            admin::agent_command(
+                arg.trim_start_matches("conversatie"),
+                "/inchide",
+                "inchide conversatie <PID>",
+            )
+            .map(|_| ()),
+        ),
+        "ai" if arg.starts_with("model") => {
+            report(admin::ai_model(arg.trim_start_matches("model")))
+        }
+        "ai" => report(admin::ai_status()),
         "urmareste" => watch(arg),
         "opreste" if arg.starts_with("proces") => {
             report(admin::kill_process(arg.trim_start_matches("proces")))
@@ -453,6 +490,27 @@ fn new_mandate() {
         (ans.trim() != "anuleaza").then_some(ans)
     };
     report(admin::new_mandate(&mut ask, true).map(|_| ()));
+}
+
+#[cfg(not(feature = "qemu-exit"))]
+fn new_agent() {
+    say!(
+        console::CYAN,
+        "  Agent nou cu model AI local. Enter = valoarea dintre paranteze; „anuleaza” = renunțare.\n"
+    );
+    let mut ask = |q: &admin::Question| {
+        let ans = read_line(&[], Some((q.text, q.default.as_str())));
+        (ans.trim() != "anuleaza").then_some(ans)
+    };
+    report(admin::agent_new(&mut ask, true).map(|_| ()));
+}
+
+#[cfg(feature = "qemu-exit")]
+fn new_agent() {
+    say!(
+        console::GRAY,
+        "  asistentul „agent nou” este interactiv (testele îl apelează direct)\n"
+    );
 }
 
 #[cfg(feature = "qemu-exit")]

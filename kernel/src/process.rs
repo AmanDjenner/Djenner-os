@@ -72,7 +72,7 @@ pub fn launch_policy(name: &str) -> Option<Launch> {
         "hello" | "iso_a" | "iso_b" | "memtest" | "badsys" | "spin" => Launch::Free,
         n if n.starts_with("attack_") => Launch::Free,
         "agent_demo" | "agent_ajutor" | "agent_standard" | "agent_autonom" | "agent_ostil"
-        | "agent_spin" => Launch::NeedsMandate,
+        | "agent_spin" | "agent_ai" => Launch::NeedsMandate,
         _ => Launch::Internal,
     })
 }

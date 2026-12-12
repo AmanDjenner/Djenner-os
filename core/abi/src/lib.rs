@@ -19,11 +19,14 @@
 #[cfg(test)]
 extern crate std;
 
+pub mod ai;
 pub mod boot;
 pub mod cap;
+pub mod dacp;
 pub mod device;
 pub mod error;
 pub mod ipc;
+pub mod learn;
 pub mod log;
 pub mod mandate;
 pub mod net;
