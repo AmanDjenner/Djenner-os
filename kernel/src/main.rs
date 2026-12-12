@@ -7,11 +7,14 @@
 #![no_std]
 #![no_main]
 
+extern crate alloc;
+
 mod arch;
 mod console;
 mod gdt;
 mod interrupts;
 mod log;
+mod memory;
 mod pit;
 mod qemu;
 mod serial;
@@ -83,6 +86,7 @@ pub extern "sysv64" fn kernel_entry(info: *const BootInfo) -> ! {
         free / (1024 * 1024),
         free_regions
     );
+    memory::init(info, map);
     klog!(
         Info,
         Boot,
@@ -172,6 +176,114 @@ static TESTS: &[Test] = &[
                 return Err("o adresă validă a produs #PF");
             }
             Ok(())
+        },
+    },
+    Test {
+        id: "MEM-01",
+        name: "10 000 de cadre alocate și eliberate, distincte, fără scurgeri",
+        run: |_| {
+            let (free0, _) = memory::frame_stats();
+            let mut frames = alloc::vec::Vec::with_capacity(10_000);
+            while frames.len() < 10_000 {
+                match memory::alloc_frame() {
+                    Some(f) => frames.push(f),
+                    None => break,
+                }
+            }
+            let enough = frames.len() == 10_000;
+            let mut sorted = frames.clone();
+            sorted.sort_unstable();
+            sorted.dedup();
+            let distinct = sorted.len() == frames.len();
+            for f in frames {
+                memory::free_frame(f).map_err(|_| "eliberare respinsă")?;
+            }
+            if !enough {
+                return Err("nu s-au putut aloca 10 000 de cadre");
+            }
+            if !distinct {
+                return Err("același cadru a fost alocat de două ori");
+            }
+            if memory::frame_stats().0 != free0 {
+                return Err("scurgere de cadre");
+            }
+            Ok(())
+        },
+    },
+    Test {
+        id: "MEM-02",
+        name: "map/unmap: scriere prin noua mapare, traducere, #PF după demapare",
+        run: |_| {
+            const VA: u64 = 0xFFFF_D000_0000_0000;
+            const PATTERN: u64 = 0xD1E2_4E57_0000_0001;
+            let f = memory::alloc_frame().ok_or("fără cadre")?;
+            memory::map_page(VA, f, memory::flags::WRITABLE | memory::flags::NO_EXECUTE)
+                .map_err(|_| "map_page a eșuat")?;
+            // SAFETY: VA tocmai a fost mapată la un cadru propriu.
+            unsafe { (VA as *mut u64).write_volatile(PATTERN) };
+            // SAFETY: același cadru, văzut prin maparea memoriei fizice.
+            let alias = unsafe { (memory::phys_to_virt(f) as *const u64).read_volatile() };
+            if alias != PATTERN {
+                return Err("datele nu apar în cadrul fizic");
+            }
+            if memory::translate(VA) != Some(f) {
+                return Err("translate() greșit");
+            }
+            if memory::unmap_page(VA) != Ok(f) {
+                return Err("unmap_page a întors alt cadru");
+            }
+            if interrupts::probe_read(VA) != Err(VA) {
+                return Err("pagina demapată este încă accesibilă");
+            }
+            memory::free_frame(f).map_err(|_| "eliberare respinsă")?;
+            Ok(())
+        },
+    },
+    Test {
+        id: "MEM-03",
+        name: "heap: Vec, Box, String funcționează și memoria se recuperează",
+        run: |_| {
+            let (free0, _) = memory::heap_stats();
+            {
+                let v: alloc::vec::Vec<u64> = (0..100_000).collect();
+                if v.iter().sum::<u64>() != 100_000 * 99_999 / 2 {
+                    return Err("Vec a pierdut date");
+                }
+                let b = alloc::boxed::Box::new([7u8; 4096]);
+                let s = alloc::format!("DJENNER {}", 42);
+                if b.iter().any(|&x| x != 7) || s != "DJENNER 42" {
+                    return Err("Box/String corupte");
+                }
+            }
+            if memory::heap_stats().0 != free0 {
+                return Err("scurgere în heap");
+            }
+            Ok(())
+        },
+    },
+    Test {
+        id: "CPU-02b",
+        name: "depășirea stivei (pagină de gardă) -> #DF pe stiva IST, fără triple fault",
+        run: |_| {
+            const GUARD: u64 = 0xFFFF_D100_0000_0000; // rămâne nemapată
+            const PAGES: u64 = 4;
+            let mut frames = [0u64; PAGES as usize];
+            for (i, f) in frames.iter_mut().enumerate() {
+                *f = memory::alloc_frame().ok_or("fără cadre")?;
+                let va = GUARD + (i as u64 + 1) * 4096;
+                memory::map_page(va, *f, memory::flags::WRITABLE | memory::flags::NO_EXECUTE)
+                    .map_err(|_| "map_page a eșuat")?;
+            }
+            let on_ist = interrupts::stack_overflow_test(GUARD + (PAGES + 1) * 4096);
+            for (i, f) in frames.iter().enumerate() {
+                let _ = memory::unmap_page(GUARD + (i as u64 + 1) * 4096);
+                let _ = memory::free_frame(*f);
+            }
+            if on_ist {
+                Ok(())
+            } else {
+                Err("#DF nu a rulat pe stiva IST")
+            }
         },
     },
 ];

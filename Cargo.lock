@@ -9,3 +9,7 @@ version = "0.0.1"
 [[package]]
 name = "djenner-elf"
 version = "0.0.1"
+
+[[package]]
+name = "djenner-mm"
+version = "0.0.1"

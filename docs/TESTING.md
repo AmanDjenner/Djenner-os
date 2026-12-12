@@ -29,11 +29,12 @@
 | BOOT-01 | boot | Kernelul primește un `BootInfo` valid și harta memoriei conține imaginea kernelului | T3 | **trece** |
 | CPU-01 | cpu | `int3` → handler → revenire | T3 | **trece** |
 | CPU-02 | cpu | #DF, NMI și #MC configurate pe stive IST separate (TSS + IDT) | T3 | **trece** |
-| CPU-02b | cpu | Depășirea stivei (pagină de gardă) → `#DF` pe IST, fără triple fault | T3 | definit (după M4) |
+| CPU-02b | cpu | Depășirea stivei (pagină de gardă) → `#DF` pe IST, fără triple fault | T3 | **trece** |
 | CPU-03 | cpu | #PF prins, CR2 corect, execuție reluată | T3 | **trece** |
-| MEM-01 | mm | 10 000 alocări/eliberări de cadre, contor final egal | T3 | definit |
-| MEM-02 | mm | Map/unmap + scriere/citire prin noua mapare | T3 | definit |
-| MEM-03 | mm | `Box`/`Vec` pe heap-ul kernelului | T3 | definit |
+| MM-01…09 | `core/mm` | Bitmap de cadre și heap first-fit (inclusiv 20 000 de operații aleatoare cu verificarea datelor) | T1 | **trec (9/9)** |
+| MEM-01 | mm | 10 000 alocări/eliberări de cadre, distincte, contor final egal | T3 | **trece** |
+| MEM-02 | mm | Map/unmap + scriere/citire prin noua mapare, #PF după demapare | T3 | **trece** |
+| MEM-03 | mm | `Box`/`Vec`/`String` pe heap-ul kernelului, fără scurgeri | T3 | **trece** |
 | INT-01 | int | Timer APIC ~100 Hz ±10 % | T3 | definit |
 | SCH-01 | sched | 3 task-uri progresează sub preempție | T3 | definit |
 | IPC-01 | ipc | 10 000 de mesaje ping-pong | T3 | definit |

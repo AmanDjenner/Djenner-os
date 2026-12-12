@@ -18,6 +18,7 @@ bench = false
 
 [dependencies]
 djenner-abi = { path = "../core/abi" }
+djenner-mm = { path = "../core/mm" }
 
 [features]
 # Doar pentru QEMU: la final închide mașina virtuală prin isa-debug-exit (0xF4),

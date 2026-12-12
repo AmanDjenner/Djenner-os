@@ -5,7 +5,7 @@
 
 [workspace]
 resolver = "3"
-members = ["core/abi", "core/elf"]
+members = ["core/abi", "core/elf", "core/mm"]
 exclude = ["boot", "kernel"]
 
 [workspace.package]

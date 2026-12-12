@@ -7,7 +7,7 @@ use crate::gdt;
 use crate::klog;
 use crate::sync::BootCell;
 use core::arch::{asm, global_asm};
-use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use djenner_abi::error::ErrorCode;
 
 global_asm!(include_str!(concat!(env!("OUT_DIR"), "/isr.s")));
@@ -76,8 +76,30 @@ static BREAKPOINTS: AtomicU64 = AtomicU64::new(0);
 /// Adresa la care se reia execuția după un #PF așteptat (teste); 0 = niciuna.
 static PF_RESUME: AtomicU64 = AtomicU64::new(0);
 static LAST_PF_ADDRESS: AtomicU64 = AtomicU64::new(0);
-/// Valoarea RSP observată în handlerul de #DF (pentru testul IST).
-static DF_RSP: AtomicU64 = AtomicU64::new(0);
+/// Contextul salvat de `stack_overflow_test`, restaurat de handlerul de #DF.
+#[repr(C)]
+struct DfContext {
+    rsp: u64,
+    rip: u64,
+    rbx: u64,
+    rbp: u64,
+    r12: u64,
+    r13: u64,
+    r14: u64,
+    r15: u64,
+}
+static DF_CONTEXT: BootCell<DfContext> = BootCell::new(DfContext {
+    rsp: 0,
+    rip: 0,
+    rbx: 0,
+    rbp: 0,
+    r12: 0,
+    r13: 0,
+    r14: 0,
+    r15: 0,
+});
+static DF_ARMED: AtomicBool = AtomicBool::new(false);
+static DF_ON_IST: AtomicBool = AtomicBool::new(false);
 
 const EXCEPTIONS: [&str; 32] = [
     "împărțire la zero",
@@ -180,9 +202,24 @@ extern "sysv64" fn interrupt_dispatch(frame: &mut InterruptFrame) {
             let rsp: u64;
             // SAFETY: citirea RSP.
             unsafe { asm!("mov {}, rsp", out(reg) rsp, options(nomem, nostack, preserves_flags)) };
-            DF_RSP.store(rsp, Ordering::Relaxed);
+            if DF_ARMED.swap(false, Ordering::AcqRel) {
+                // Test: verificăm stiva IST și reluăm execuția în contextul salvat.
+                let (lo, hi) = gdt::double_fault_stack();
+                DF_ON_IST.store(rsp >= lo && rsp < hi, Ordering::Relaxed);
+                // SAFETY: contextul a fost scris de `stack_overflow_test` înainte de test.
+                let ctx = unsafe { &*DF_CONTEXT.get() };
+                frame.rsp = ctx.rsp;
+                frame.rip = ctx.rip;
+                frame.rbx = ctx.rbx;
+                frame.rbp = ctx.rbp;
+                frame.r12 = ctx.r12;
+                frame.r13 = ctx.r13;
+                frame.r14 = ctx.r14;
+                frame.r15 = ctx.r15;
+                return;
+            }
             panic!(
-                "double fault la rip=0x{:x} (rulez pe stiva IST, rsp=0x{rsp:x})",
+                "double fault la rip=0x{:x} (pe stiva IST, rsp=0x{rsp:x})",
                 frame.rip
             );
         }
@@ -258,4 +295,43 @@ pub fn probe_read(addr: u64) -> Result<u64, u64> {
 pub fn idt_ist(vector: u8) -> u8 {
     // SAFETY: citire din IDT-ul static.
     unsafe { (*IDT.get())[usize::from(vector)].ist }
+}
+
+#[allow(unconditional_recursion)]
+extern "sysv64" fn overflow(depth: u64) -> u64 {
+    let pad = core::hint::black_box([depth; 32]);
+    overflow(depth + 1).wrapping_add(pad[(depth % 32) as usize])
+}
+
+/// Rulează o recursie infinită pe stiva care se termină la `stack_top` (pagina
+/// de sub ea trebuie să fie nemapată). Întoarce `true` dacă depășirea a produs
+/// un #DF tratat pe stiva IST, fără triple fault.
+pub fn stack_overflow_test(stack_top: u64) -> bool {
+    DF_ON_IST.store(false, Ordering::Relaxed);
+    DF_ARMED.store(true, Ordering::Release);
+    // SAFETY: salvăm registrele callee-saved și punctul de revenire; handlerul
+    // de #DF le restaurează și reia execuția la eticheta 2, pe stiva originală.
+    unsafe {
+        asm!(
+            "mov [rdi + 16], rbx",
+            "mov [rdi + 24], rbp",
+            "mov [rdi + 32], r12",
+            "mov [rdi + 40], r13",
+            "mov [rdi + 48], r14",
+            "mov [rdi + 56], r15",
+            "lea rax, [rip + 2f]",
+            "mov [rdi + 8], rax",
+            "mov [rdi], rsp",
+            "mov rsp, rsi",
+            "xor edi, edi",
+            "call {f}",
+            "2:",
+            f = sym overflow,
+            in("rdi") DF_CONTEXT.get(),
+            in("rsi") stack_top,
+            clobber_abi("sysv64"),
+        );
+    }
+    DF_ARMED.store(false, Ordering::Release);
+    DF_ON_IST.load(Ordering::Relaxed)
 }

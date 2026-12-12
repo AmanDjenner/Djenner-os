@@ -11,4 +11,9 @@ name = "djenner-kernel"
 version = "0.1.0"
 dependencies = [
  "djenner-abi",
+ "djenner-mm",
 ]
+
+[[package]]
+name = "djenner-mm"
+version = "0.0.1"

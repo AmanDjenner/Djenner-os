@@ -13,6 +13,7 @@ Invoke-Step 'format'          { cargo fmt --all -- --check }
 Invoke-Step 'clippy'          { cargo clippy --workspace --all-targets -- -D warnings }
 Invoke-Step 'teste pe host'   { cargo test --workspace }
 Invoke-Step 'build none'      { cargo build -p djenner-abi --target x86_64-unknown-none }
+Invoke-Step 'build mm none'   { cargo build -p djenner-mm --target x86_64-unknown-none }
 Invoke-Step 'build uefi'      { cargo build -p djenner-abi --target x86_64-unknown-uefi }
 Push-Location boot
 Invoke-Step 'boot fmt'      { cargo fmt -- --check }
