@@ -48,6 +48,9 @@ fn endpoint(peer: usize) -> Endpoint {
     }
 }
 
+/// Partenerul unui capăt al cărui celălalt capăt a fost eliberat.
+const NO_PEER: usize = usize::MAX;
+
 fn create_pair() -> (usize, usize) {
     let mut eps = ENDPOINTS.lock();
     // Refolosim locurile libere, ca tabelul să nu crească la nesfârșit.
@@ -145,6 +148,10 @@ pub fn release(c: &Cap) {
         .is_some_and(|p| p.as_ref().is_some_and(|p| p.refs == 0));
     if peer_gone && let Some(p) = eps[peer].take() {
         orphans.extend(p.queue.into_iter().flat_map(|m| m.caps));
+    } else if let Some(Some(p)) = eps.get_mut(peer) {
+        // Capătul rămas nu mai are partener: locul eliberat poate fi refolosit de
+        // un canal nou, pe care capătul vechi nu trebuie să-l mai atingă.
+        p.peer = NO_PEER;
     }
     drop(eps);
     for t in to_wake {
@@ -164,13 +171,15 @@ pub fn close(h: Handle) -> Result<(), ErrorCode> {
     Ok(())
 }
 
-/// Pune mesajul în coada capătului opus lui `src`; blochează cât timp e plină.
+/// Pune mesajul în coada capătului opus lui `src`; cu `block`, așteaptă cât timp
+/// e plină, altfel întoarce `WouldBlock`.
 /// `take_caps` scoate capabilitățile din spațiul emitentului chiar în momentul
 /// punerii în coadă (sub lacătul canalului), ca eșecul să nu le piardă.
 fn enqueue(
     src: Cap,
     header: MessageHeader,
     payload: &[u8],
+    block: bool,
     mut take_caps: impl FnMut() -> Result<Vec<Cap>, ErrorCode>,
 ) -> Result<(), ErrorCode> {
     let me = scheduler::current_id();
@@ -206,6 +215,9 @@ fn enqueue(
                 scheduler::wake(t);
             }
             return Ok(());
+        }
+        if !block {
+            return Err(ErrorCode::WouldBlock);
         }
         dst.waiting_senders.push(me);
         scheduler::prepare_block();
@@ -258,10 +270,14 @@ pub fn send_caps(
             return Err(ErrorCode::PermissionDenied);
         }
     }
-    enqueue(c, header, payload, || cap::remove_many(handles))
+    enqueue(c, header, payload, true, || cap::remove_many(handles))
 }
 
-fn recv_endpoint(idx: usize, buf: &mut [u8]) -> Result<(MessageHeader, Vec<Cap>), ErrorCode> {
+fn recv_endpoint(
+    idx: usize,
+    buf: &mut [u8],
+    block: bool,
+) -> Result<(MessageHeader, Vec<Cap>), ErrorCode> {
     let me = scheduler::current_id();
     loop {
         let mut eps = ENDPOINTS.lock();
@@ -285,6 +301,9 @@ fn recv_endpoint(idx: usize, buf: &mut [u8]) -> Result<(MessageHeader, Vec<Cap>)
         if ep.closed {
             return Err(ErrorCode::ChannelClosed);
         }
+        if !block {
+            return Err(ErrorCode::WouldBlock);
+        }
         ep.waiting_receiver = Some(me);
         scheduler::prepare_block();
         drop(eps);
@@ -292,16 +311,16 @@ fn recv_endpoint(idx: usize, buf: &mut [u8]) -> Result<(MessageHeader, Vec<Cap>)
     }
 }
 
-/// Primește următorul mesaj de pe capătul `h` în `buf` (blocant). Capabilitățile
-/// mesajului ajung în spațiul task-ului curent; întoarce antetul și handle-urile.
+/// Primește următorul mesaj de pe capătul `h` în `buf` (cu `block`, așteaptă;
+/// altfel întoarce `WouldBlock` dacă nu există mesaje). Capabilitățile mesajului
+/// ajung în spațiul task-ului curent; întoarce antetul și handle-urile.
 pub fn recv_caps(
     h: Handle,
     buf: &mut [u8],
-    cap_room: usize,
+    block: bool,
 ) -> Result<(MessageHeader, Vec<Handle>), ErrorCode> {
     let c = cap::check(h, ObjectKind::Channel, Rights::RECV)?;
-    let _ = cap_room.min(MAX_CAPS);
-    let (header, caps) = recv_endpoint(c.object as usize, buf)?;
+    let (header, caps) = recv_endpoint(c.object as usize, buf, block)?;
     let handles: Vec<Handle> = caps.into_iter().map(cap::insert).collect();
     Ok((
         MessageHeader {
@@ -314,7 +333,7 @@ pub fn recv_caps(
 
 /// Primește un mesaj fără să aștepte capabilități (cele primite sunt închise).
 pub fn recv(h: Handle, buf: &mut [u8]) -> Result<MessageHeader, ErrorCode> {
-    let (header, handles) = recv_caps(h, buf, 0)?;
+    let (header, handles) = recv_caps(h, buf, true)?;
     for x in handles {
         let _ = close(x);
     }
@@ -334,7 +353,9 @@ pub fn call(
     let (mine, theirs) = create_pair();
     let reply_cap = Cap::new(ObjectKind::Channel, theirs as u64, Rights::SEND);
     let mut once = Some(reply_cap);
-    let sent = enqueue(c, header, payload, || Ok(once.take().into_iter().collect()));
+    let sent = enqueue(c, header, payload, true, || {
+        Ok(once.take().into_iter().collect())
+    });
     let mine_cap = Cap::new(ObjectKind::Channel, mine as u64, Rights::RECV);
     if let Err(e) = sent {
         if let Some(rc) = once {
@@ -343,7 +364,65 @@ pub fn call(
         release(&mine_cap);
         return Err(e);
     }
-    let r = recv_endpoint(mine, reply);
+    let r = recv_endpoint(mine, reply, true);
+    release(&mine_cap);
+    let (h, caps) = r?;
+    for x in caps {
+        release(&x);
+    }
+    Ok(MessageHeader { cap_count: 0, ..h })
+}
+
+/// Canalul de conversație dintre consolă și un agent: `(capătul consolei, doar
+/// SEND; capătul agentului, doar RECV)`. Capetele nu sunt în niciun spațiu de
+/// capabilități; apelantul le plasează (sau le eliberează cu [`release`]).
+pub fn chat_pair() -> (Cap, Cap) {
+    let (console_end, agent_end) = create_pair();
+    (
+        Cap::new(ObjectKind::Channel, console_end as u64, Rights::SEND),
+        Cap::new(ObjectKind::Channel, agent_end as u64, Rights::RECV),
+    )
+}
+
+/// Ca [`call`] (pe o capabilitate ținută de kernel), dar nu blochează apelantul la nesfârșit: dacă coada destinației e
+/// plină întoarce `WouldBlock`, iar dacă răspunsul nu vine în `timeout_ns`,
+/// închide canalul de răspuns și întoarce `Timeout`. Folosit de consolă, care nu
+/// trebuie să rămână blocată de un agent care nu răspunde.
+pub fn call_timeout(
+    c: Cap,
+    label: u32,
+    payload: &[u8],
+    reply: &mut [u8],
+    timeout_ns: u64,
+) -> Result<MessageHeader, ErrorCode> {
+    if c.kind != ObjectKind::Channel || !c.rights.contains(Rights::SEND) {
+        return Err(ErrorCode::PermissionDenied);
+    }
+    let header = header_for(label, MessageFlags::CALL, payload)?;
+    let (mine, theirs) = create_pair();
+    let reply_cap = Cap::new(ObjectKind::Channel, theirs as u64, Rights::SEND);
+    let mut once = Some(reply_cap);
+    let sent = enqueue(c, header, payload, false, || {
+        Ok(once.take().into_iter().collect())
+    });
+    let mine_cap = Cap::new(ObjectKind::Channel, mine as u64, Rights::RECV);
+    if let Err(e) = sent {
+        if let Some(rc) = once {
+            release(&rc);
+        }
+        release(&mine_cap);
+        return Err(e);
+    }
+    let deadline = crate::time::uptime_ns() + timeout_ns;
+    let r = loop {
+        match recv_endpoint(mine, reply, false) {
+            Err(ErrorCode::WouldBlock) if crate::time::uptime_ns() < deadline => {
+                scheduler::sleep_until(crate::time::uptime_ns() + 10_000_000);
+            }
+            Err(ErrorCode::WouldBlock) => break Err(ErrorCode::Timeout),
+            other => break other,
+        }
+    };
     release(&mine_cap);
     let (h, caps) = r?;
     for x in caps {

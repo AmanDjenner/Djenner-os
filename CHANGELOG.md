@@ -2,6 +2,20 @@
 
 Doar ce a fost verificat apare ca „gata”. Detaliile testelor: docs/TESTING.md.
 
+## v0.2.2 — 2026-12-12 (verificat în QEMU)
+### Adăugat
+* `spune <PID> <mesaj>`: conversație între consolă și un agent, pe un canal separat creat de
+  kernel la `porneste … --mandat` (doar `RECV` pentru agent). Mesajele apar în jurnal.
+  `agent_demo` răspunde **programat** (fără AI), cu eticheta `[programat]`.
+* `ChannelRecv` acceptă `recv_flags::NONBLOCK`; `djenner_rt::try_recv` și `chat_poll`.
+* Kernel: `ipc::call_timeout` (consola nu rămâne blocată de un agent care nu răspunde).
+* Teste: CHAT-01, IPC-04; un test ABI nou (42 de teste T3, ABI 38).
+
+### Corectat
+* IPC: un capăt rămas fără partener putea marca închis un canal nou care îi refolosea locul
+  în tabel. Era cauza unui eșec intermitent al SVC-01 (reprodus de IPC-04 înainte de corecție).
+* Consola: promptul nu mai e desenat de două ori după un anunț apărut în timpul unei comenzi.
+
 ## v0.2.1 — 2026-12-12 (verificat în QEMU)
 ### Adăugat
 * Consola: `porneste <program> [--mandat <ID>]`, `proces <PID>`, `opreste proces`, `pauza/reia proces`,

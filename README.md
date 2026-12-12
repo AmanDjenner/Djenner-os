@@ -12,7 +12,7 @@ sistem controlat (fără GPU obligatoriu), administrat în limba română.
 > izolate în inelul 3 (SMEP/SMAP), un ABI de 20 de syscall-uri, IPC cu capabilități mutate în
 > mesaje și revocare pe arbore. Serviciile `log` și `monitor` rulează în spațiul utilizator.
 > Mandatele agenților sunt aplicate de kernel și există oprire de urgență (pauză, oprire).
-> 40 de teste interne trec la fiecare pornire. Încă lipsesc: revenirea (rollback), repornirea
+> 42 de teste interne trec la fiecare pornire. Încă lipsesc: revenirea (rollback), repornirea
 > automată a serviciilor și orice model AI care rulează efectiv. Sistemul nu a fost testat pe
 > hardware real sau în Proxmox.
 
@@ -53,6 +53,7 @@ Un agent sub mandat, în patru comenzi:
 djenner> mandat nou                         (asistent cu întrebări; primiți un ID, ex. 15)
 djenner> porneste agent_demo --mandat 15    (agentul pornește izolat, în inelul 3)
 djenner> urmareste 15                       (activitatea în timp real; orice tastă: ieșire)
+djenner> spune 52 ce faci                   (conversație: răspunsuri programate, încă fără AI)
 djenner> pauza 15 · reia 15 · opreste 15    (oprirea de urgență)
 ```
 Toate comenzile, cu exemple: [docs/CONSOLE.md](docs/CONSOLE.md) (`ajutor` în consolă).

@@ -38,7 +38,7 @@ Numele din cerința v0.2 sunt adaptate la convențiile existente (ABI-ul v0.1 nu
 | `0x04` | `ClockMonotonic` | — | — | ns de la pornire | — |
 | `0x10` | `ChannelCreate` | — | — | `h1 \| h2 << 32` | — |
 | `0x11` | `ChannelSend` | `ipc_send` | `h, msg_ptr, msg_len, caps_ptr, caps_len` | — | `SEND`; antet valid; ≤ 4 capabilități, fiecare cu `GRANT`, diferite de `h`; indicatorul `CALL` e rezervat kernelului |
-| `0x12` | `ChannelRecv` | `ipc_receive` | `h, buf_ptr, buf_len, caps_ptr` | octeți scriși | `RECV`; destinațiile validate **înainte** de scoaterea mesajului din coadă |
+| `0x12` | `ChannelRecv` | `ipc_receive` | `h, buf_ptr, buf_len, caps_ptr, flags` | octeți scriși | `RECV`; destinațiile validate **înainte** de scoaterea mesajului din coadă; `flags` (v0.2.2): `recv_flags::NONBLOCK` = 1 → `WouldBlock` dacă nu există mesaj; alți biți → `InvalidArgument` (valoarea 0 păstrează comportamentul vechi) |
 | `0x13` | `ChannelCall` | — (RPC) | `h, msg_ptr, msg_len, reply_ptr, reply_len` | octeți răspuns | `SEND`; canal de răspuns de unică folosință creat de kernel |
 | `0x20` | `HandleClose` | — | `h` | — | handle existent |
 | `0x21` | `HandleRestrict` | — | `h, rights_mask` | handle nou | drepturile pot doar scădea |
@@ -71,7 +71,10 @@ Programul primește în handle-urile 1, 2, … capabilitățile date la creare, 
 `log` → 1 = canalul de ascultare; `monitor` → 1 = ascultare, 2 = `SYSTEM_INFO`.
 
 Proces pornit din consolă sub mandat (`porneste p --mandat <ID>`): 1 = directorul de servicii,
-apoi fabrica de procese (doar cu delegare), apoi `SYSTEM_INFO` (doar cu domeniul „servicii”).
+apoi fabrica de procese (doar cu delegare), apoi `SYSTEM_INFO` (doar cu domeniul „servicii”),
+apoi (v0.2.2) capătul de primire al canalului de conversație cu consola (doar `RECV`; mesaje cu
+eticheta `label::CHAT`, răspunsul pe capătul de răspuns al apelului). Sub-agenții creați cu
+`ProcessCreate` nu primesc canal de conversație.
 `djenner_rt::agent_caps` calculează aceste handle-uri din `MandateQuery`. Un proces pornit fără
 mandat nu primește nicio capabilitate.
 

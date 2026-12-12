@@ -97,6 +97,10 @@ const COMMANDS: &[(&str, &str)] = &[
         "acțiunile care așteaptă aprobarea dvs. (regim standard)",
     ),
     ("aproba|respinge <n>", "decide asupra cererii n"),
+    (
+        "spune <PID> <mesaj>",
+        "vorbiți cu un agent (răspunsuri programate, fără AI)",
+    ),
     ("jurnal [n]", "ultimele n linii din jurnal"),
     ("log <text>", "scrie un mesaj în jurnal, prin serviciul log"),
     (
@@ -163,6 +167,8 @@ fn prompt() {
 
 #[cfg(not(feature = "qemu-exit"))] // doar în imaginea interactivă
 fn read_line(history: &[String], question: Option<(&str, &str)>) -> String {
+    // Anunțurile apărute înainte de prompt (în timpul comenzii) nu cer redesenare.
+    let _ = crate::log::take_redraw();
     match question {
         Some((q, default)) => {
             say!(console::WHITE, "  {q} ");
@@ -350,6 +356,7 @@ pub fn execute(line: &str) -> bool {
         "aproba" => report(admin::decide(arg, true)),
         "respinge" => report(admin::decide(arg, false)),
         "jurnal" => report(admin::journal(arg).map(|_| ())),
+        "spune" => report(admin::tell(arg).map(|_| ())),
         "urmareste" => watch(arg),
         "opreste" if arg.starts_with("proces") => {
             report(admin::kill_process(arg.trim_start_matches("proces")))

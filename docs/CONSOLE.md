@@ -8,8 +8,8 @@ docker compose up -d vm
 # http://localhost:6080/vnc.html?autoconnect=1&resize=scale
 ```
 
-La pornire rulează testele interne (40). Mandatele 1–14 din lista `mandate` sunt create de
-aceste teste, iar mandatele dumneavoastră încep de la 15.
+La pornire rulează testele interne (42). Mandatele create de aceste teste apar în lista
+`mandate`; ale dumneavoastră urmează după ele (numărul exact îl afișează `mandat nou`).
 
 ## Comenzi
 
@@ -47,6 +47,7 @@ implicit.
 | `cereri` | acțiunile ireversibile care așteaptă decizia dumneavoastră (regim standard) |
 | `aproba <n>` / `respinge <n>` | decizia asupra cererii `n` (fără răspuns în 120 s → refuz automat) |
 | `jurnal [n]` | ultimele `n` linii din jurnal (implicit 15) |
+| `spune <PID> <mesaj>` | conversație cu un agent pornit din consolă (v0.2.2; vezi mai jos) |
 
 ### Oprire de urgență
 | Comandă | Ce face |
@@ -122,6 +123,20 @@ djenner> respinge 4          (sub-agentul rămâne; agentul își continuă sarc
 - Când kernelul îi refuză 8 MiB, încearcă mai puțin și lucrează cu 4 MiB.
 - Când nu are acces la serviciul `monitor` și nu găsește alternativă, scrie un **raport de
   blocaj** în română (vezi `jurnal`).
+
+## Conversația cu un agent: `spune`
+Fiecare agent pornit cu `porneste … --mandat` primește un canal de conversație separat (doar
+pentru primire). Consola păstrează capătul celălalt. `spune <PID> <mesaj>` trimite mesajul și
+așteaptă răspunsul cel mult 5 s. Ambele apar în jurnal.
+
+**Agenții de acum nu au model AI.** `agent_demo` recunoaște câteva întrebări fixe („ce faci”,
+„stare”, „sub-agent”, „cine ești”, „salut”, „ajutor”), iar fiecare răspuns începe cu
+`[programat]`. Un agent cu model de limbaj real este obiectivul v0.3.
+
+Refuzuri: un sub-agent (fără canal), un proces oprit, un agent suspendat (refuz imediat) sau
+un agent care nu răspunde în 5 s.
+
+![Conversație cu agent_demo](img/djenner-spune.png)
 
 ## Ce apare pe ecran
 În consola interactivă, mesajele obișnuite ale agenților merg doar în jurnal (și pe portul

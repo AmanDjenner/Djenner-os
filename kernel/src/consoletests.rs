@@ -10,6 +10,7 @@ use crate::usertests::{sleep_ms, wait, wait_reaped};
 use crate::{cap, klog, log, mandate, scheduler, services, time};
 use alloc::string::String;
 use alloc::vec::Vec;
+use djenner_abi::cap::{ObjectKind, Rights};
 use djenner_abi::mandate::{Domain, Mode};
 
 /// Rulează asistentul `mandat nou` cu răspunsurile date (fără repetarea întrebărilor).
@@ -296,9 +297,14 @@ pub static TESTS: &[Test] = &[
             if process::mandate_of(pid) != Some(m) {
                 return Err("procesul nu a primit mandatul la creare");
             }
-            // director + statistici (domeniul „servicii”), fără fabrică (delegare: nu)
-            if cap::count_in(pid) != 2 {
+            // director + statistici (domeniul „servicii”), fără fabrică (delegare: nu),
+            // plus canalul de conversație cu consola, ultimul și doar pentru primire.
+            if cap::count_in(pid) != 3 {
                 return Err("procesul are alte capabilități decât cele generate de mandat");
+            }
+            match djenner_abi::cap::Handle::new(3).map(|h| cap::get_in(pid, h)) {
+                Some(Ok(c)) if c.kind == ObjectKind::Channel && c.rights == Rights::RECV => {}
+                _ => return Err("canalul de conversație lipsește sau are alte drepturi"),
             }
             match admin::start(&alloc::format!("agent_spin --mandat {m}")) {
                 Err(e) if e.contains("maxim de procese") => {}
@@ -598,6 +604,69 @@ pub static TESTS: &[Test] = &[
             }
             stop_quietly(m);
             Ok(())
+        },
+    },
+    Test {
+        id: "CHAT-01",
+        name: "spune <PID>: conversație pe canal separat cu fiecare agent; refuzuri clare; oprirea închide canalul",
+        run: |_| {
+            let m = must_wizard(&[
+                "chat",
+                "test conversatie",
+                "autonom",
+                "lucru",
+                "-",
+                "100",
+                "120",
+                "8",
+                "3",
+                "da",
+            ])?;
+            let a = start(&alloc::format!("agent_demo --mandat {m}"))?;
+            let child = child_of(a, "agent_ajutor", 2000).ok_or("sub-agentul nu a pornit")?;
+            let b = start(&alloc::format!("agent_demo --mandat {m}"))?;
+            let ask = |pid: u64, text: &str| admin::tell(&alloc::format!("{pid} {text}"));
+            // Răspunsul vine de la agentul întrebat, etichetat ca programat (fără AI).
+            let r = ask(a, "care e starea mandatului?").map_err(|e| {
+                klog!(Error, Services, "spune: {e}");
+                "agentul nu a răspuns"
+            })?;
+            if !r.starts_with("[programat]") || !r.contains("acțiuni") {
+                return Err("răspunsul nu e cel programat pentru „stare”");
+            }
+            if !ask(b, "salut").is_ok_and(|r| r.contains("Bună")) {
+                return Err("al doilea agent nu a răspuns pe canalul lui");
+            }
+            if !journal_has(&alloc::format!("consolă → agent_demo#{a}: care e starea")) {
+                return Err("conversația nu apare în jurnal");
+            }
+            // Sub-agentul nu a fost pornit din consolă: nu are canal.
+            match ask(child, "salut") {
+                Err(e) if e.contains("nu are canal") => {}
+                _ => return Err("un sub-agent a primit mesaje fără canal de conversație"),
+            }
+            // Argumente greșite și procese inexistente.
+            for bad in ["", "abc salut", "999999 salut", &alloc::format!("{a}")] {
+                if admin::tell(bad).is_ok() {
+                    return Err("spune a acceptat argumente greșite");
+                }
+            }
+            // Suspendat: refuz imediat, fără așteptare.
+            shell::execute(&alloc::format!("pauza {m}"));
+            match ask(a, "ce faci") {
+                Err(e) if e.contains("suspendat") => {}
+                _ => return Err("un agent suspendat a primit mesajul"),
+            }
+            shell::execute(&alloc::format!("reia {m}"));
+            if !ask(a, "ce faci").is_ok_and(|r| r.contains("ciclul")) {
+                return Err("după reluare agentul nu mai răspunde");
+            }
+            // Oprirea mandatului închide conversația.
+            stop_quietly(m);
+            match ask(b, "salut") {
+                Err(e) if e.contains("nu mai rulează") => Ok(()),
+                _ => Err("conversația a continuat după oprirea mandatului"),
+            }
         },
     },
 ];

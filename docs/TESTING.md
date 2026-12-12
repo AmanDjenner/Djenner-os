@@ -9,7 +9,7 @@
 
 `scripts/check.ps1` și `scripts/check.sh` rulează T1, T2 și T4 (inclusiv fmt/clippy/build pentru programele din `user/`).
 
-La v0.2.1: **40 de teste T3** trec la fiecare pornire în QEMU (`docker compose run --rm qemu`), iar IMG-01 le rulează și din ISO.
+La v0.2.2: **42 de teste T3** trec la fiecare pornire în QEMU (`docker compose run --rm qemu`), iar IMG-01 le rulează și din ISO.
 
 ## Testele în QEMU (T3)
 * Kernelul compilat cu feature-ul `qemu-test` rulează testele interne și scrie pe portul de
@@ -23,7 +23,7 @@ La v0.2.1: **40 de teste T3** trec la fiecare pornire în QEMU (`docker compose 
 
 | ID | Componentă | Test | Nivel | Stare |
 |---|---|---|---|---|
-| ABI-01…27 | `core/abi` | Round-trip-uri, limite, invarianți, layout stabil, numerele syscall-urilor (inclusiv `ProcessTerminate`), `SystemStats`, cuvintele-cheie ale domeniilor | T1 | **trec** (cu MND: 37/37) |
+| ABI-01…27 | `core/abi` | Round-trip-uri, limite, invarianți, layout stabil, numerele syscall-urilor (inclusiv `ProcessTerminate`), `SystemStats`, cuvintele-cheie ale domeniilor | T1 | **trec** (cu MND și CHAT: 38/38) |
 | MND-01…10 | `core/abi::mandate` | Mod Standard/Autonom: execuție în mandat, refuz în afara lui, domenii protejate, limite (inclusiv memorie și procese), oprire de urgență, delegare doar descrescătoare, forma binară | T1 | **trec (10/10)** |
 | ELF-01…05 | `core/elf` | Validarea executabilelor ELF64 (semnătură, arhitectură, limite segmente) | T1 | **trec (5/5)** |
 | ABI-NS | `core/abi` | Compilare `x86_64-unknown-none` și `x86_64-unknown-uefi` | T2 | **trece** |
@@ -41,6 +41,8 @@ La v0.2.1: **40 de teste T3** trec la fiecare pornire în QEMU (`docker compose 
 | INT-01 | int | Timerul APIC la 100 Hz: 45–55 tick-uri în 500 ms (măsurate cu TSC) | T3 | **trece** |
 | SCH-01 | sched | 3 task-uri fără cedare progresează în fiecare din 3 ferestre de 100 ms; se termină curat | T3 | **trece** |
 | IPC-01 | ipc | 10 000 de drumuri ping-pong între 2 task-uri, conținut și expeditor verificate; debit raportat | T3 | **trece** |
+| IPC-04 | ipc | Regresie: după eliberarea unui capăt, capătul rămas nu mai închide canalul nou care îi refolosește locul în tabel (8 runde; eșua înainte de corecție, cauza unui eșec intermitent al SVC-01) | T3 | **trece** |
+| CHAT-01 | consolă | `spune <PID>`: răspuns programat de la agentul întrebat, al doilea agent pe canalul lui, conversația în jurnal; sub-agent fără canal, argumente greșite, PID inexistent, agent suspendat → refuz; după reluare răspunde; oprirea mandatului închide conversația | T3 | **trece** |
 | IPC-02 | ipc + cap | Fără `SEND` → `PermissionDenied`; `derive` nu crește drepturile; transfer fără `GRANT` refuzat; handle invalid; canal închis | T3 | **trece** |
 | IMG-01 | imagine | ISO-ul de test pornește în QEMU ca CD și ca disc brut (stick USB), toate testele T3 trec | T3 | **trece** |
 | IMG-02 | imagine | ISO-ul pornește într-o VM Proxmox | manual | neverificat |
@@ -64,7 +66,7 @@ La v0.2.1: **40 de teste T3** trec la fiecare pornire în QEMU (`docker compose 
 | MND-C1 | consolă | `mandat nou`: 10 întrebări cu valori implicite, mandat creat exact după răspunsuri, delegarea adaugă „alți agenți”, capabilitățile generate corecte | T3 | **trece** |
 | MND-C2 | consolă (negativ) | Domeniu protejat, 0 acțiuni, regim necunoscut, ireversibil în afara domeniului, memorie peste limită, domeniu necunoscut, anulare → refuz cu explicație; niciun mandat creat | T3 | **trece** |
 | PRC-02 | consolă | `porneste hello` fără mandat (fără capabilități); program inexistent, serviciu, agent fără mandat, mandat inexistent, argumente greșite → refuzate | T3 | **trece** |
-| PRC-03 | consolă | `porneste ... --mandat`: mandatul e atașat la creare, exact capabilitățile generate (director + statistici, fără fabrică); limita de procese aplicată | T3 | **trece** |
+| PRC-03 | consolă | `porneste ... --mandat`: mandatul e atașat la creare, exact capabilitățile generate (director + statistici, fără fabrică, plus canalul de conversație doar `RECV` în locul 3); limita de procese aplicată | T3 | **trece** |
 | MND-STD | regim standard | `agent_standard`: reversibil executat, serviciu din afara mandatului refuzat, oprirea sub-agentului așteaptă: aprobată → executată, respinsă → neexecutată; o cerere decisă nu poate fi decisă din nou | T3 | **trece** |
 | MND-AUT | regim autonom | `agent_autonom`: zero cereri de aprobare, ireversibil pre-autorizat executat, alternativă la limita de memorie (4096 KiB), raport de blocaj în română | T3 | **trece** |
 | MND-C3 | oprire de urgență | `pauza`/`reia` pe mandat (agent + sub-agent: fără procesor 1,5 s, apoi reluați) și pe un singur proces; `urmareste` găsește activitatea | T3 | **trece** |

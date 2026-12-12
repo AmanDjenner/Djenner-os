@@ -13,7 +13,7 @@ use core::arch::{asm, global_asm};
 use core::sync::atomic::{AtomicU64, Ordering};
 use djenner_abi::cap::{Handle, ObjectKind, Rights, service_object, task_object};
 use djenner_abi::error::ErrorCode;
-use djenner_abi::ipc::{HEADER_SIZE, MAX_CAPS, MESSAGE_MAX, MessageHeader};
+use djenner_abi::ipc::{HEADER_SIZE, MAX_CAPS, MESSAGE_MAX, MessageHeader, recv_flags};
 use djenner_abi::log::{LogLevel, Subsystem};
 use djenner_abi::mandate::{Action, Domain, Mandate, Risk};
 use djenner_abi::syscall::Syscall;
@@ -305,7 +305,7 @@ fn handle(pid: TaskId, call: Syscall, a: [u64; 6]) -> Result<u64, ErrorCode> {
         }
         Syscall::ChannelRecv => {
             let h = handle_arg(a[0])?;
-            if a[2] < HEADER_SIZE as u64 {
+            if a[2] < HEADER_SIZE as u64 || a[4] & !recv_flags::KNOWN != 0 {
                 return Err(ErrorCode::InvalidArgument);
             }
             // Validăm destinațiile înainte de a scoate mesajul din coadă.
@@ -313,10 +313,10 @@ fn handle(pid: TaskId, call: Syscall, a: [u64; 6]) -> Result<u64, ErrorCode> {
             check_writable(pml4, a[1], a[2].min(MESSAGE_MAX as u64))?;
             check_writable(pml4, a[3], cap_len)?;
             let mut buf = [0u8; MESSAGE_MAX];
-            let cap_room = MAX_CAPS;
+            let block = a[4] & recv_flags::NONBLOCK == 0;
             let limit = (a[2] as usize).min(MESSAGE_MAX) - HEADER_SIZE;
             let (header, caps) =
-                ipc::recv_caps(h, &mut buf[HEADER_SIZE..HEADER_SIZE + limit], cap_room)?;
+                ipc::recv_caps(h, &mut buf[HEADER_SIZE..HEADER_SIZE + limit], block)?;
             buf[..HEADER_SIZE].copy_from_slice(&header.encode()?);
             let total = HEADER_SIZE + header.payload_len as usize;
             memory::copy_to_user(pml4, a[1], &buf[..total])?;

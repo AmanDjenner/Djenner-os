@@ -470,6 +470,30 @@ static TESTS: &[Test] = &[
         },
     },
     Test {
+        id: "IPC-04",
+        name: "un capăt rămas fără partener nu atinge canalul nou care îi refolosește locul",
+        run: |_| {
+            use djenner_abi::ipc::{MessageFlags, label};
+            let mut buf = [0u8; 16];
+            for _ in 0..8 {
+                let (a, b) = ipc::channel_create();
+                ipc::close(a).map_err(|_| "close a")?;
+                // Locul lui `a` e liber; canalul nou îl poate refolosi.
+                let (c, d) = ipc::channel_create();
+                ipc::close(b).map_err(|_| "close b")?;
+                ipc::send(c, label::PING, MessageFlags::NONE, b"x")
+                    .map_err(|_| "canalul nou a fost închis de capătul vechi")?;
+                ipc::recv(d, &mut buf).map_err(|_| "mesajul nu a ajuns pe canalul nou")?;
+                ipc::send(d, label::PING, MessageFlags::NONE, b"y")
+                    .map_err(|_| "canalul nou a fost închis de capătul vechi")?;
+                ipc::recv(c, &mut buf).map_err(|_| "răspunsul nu a ajuns")?;
+                ipc::close(c).map_err(|_| "close c")?;
+                ipc::close(d).map_err(|_| "close d")?;
+            }
+            Ok(())
+        },
+    },
+    Test {
         id: "IPC-02",
         name: "drepturi: fără SEND -> PermissionDenied; drepturile nu cresc; canal închis",
         run: |_| {

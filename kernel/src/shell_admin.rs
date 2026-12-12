@@ -7,13 +7,17 @@
 //! exact ce vede administratorul.
 
 use super::{Out, color};
+use crate::cap::Cap;
 use crate::process::{self, Launch, Status};
 use crate::scheduler::{self, TaskId};
-use crate::{console, log, mandate, services, time};
+use crate::sync::SpinLock;
+use crate::{console, ipc, log, mandate, services, time};
+use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt::Write;
+use djenner_abi::error::ErrorCode;
 use djenner_abi::log::LogLevel;
 use djenner_abi::mandate::{Domain, Limits, Mandate, Mode, Scope};
 
@@ -50,6 +54,12 @@ fn scope_ro(s: Scope) -> String {
 // porneste
 
 /// `porneste <program> [--mandat <ID>]`: întoarce PID-ul sau explicația refuzului.
+/// Capetele consolei ale canalelor de conversație, pe PID-ul agentului.
+static CHATS: SpinLock<BTreeMap<TaskId, Cap>> = SpinLock::new(BTreeMap::new());
+
+/// Cât așteaptă consola răspunsul unui agent.
+const CHAT_TIMEOUT_NS: u64 = 5_000_000_000;
+
 pub fn start(arg: &str) -> Result<TaskId, String> {
     let mut words = arg.split_whitespace();
     let Some(name) = words.next() else {
@@ -80,15 +90,34 @@ pub fn start(arg: &str) -> Result<TaskId, String> {
         }
         _ => {}
     }
-    let (caps, granted): (Vec<_>, Vec<&str>) = match mandate_id {
+    let (mut caps, mut granted): (Vec<_>, Vec<&str>) = match mandate_id {
         Some(m) => {
             mandate::admit(m).map_err(|why| format!("mandatul {m}: {why}"))?;
             mandate::caps_for(m).into_iter().unzip()
         }
         None => (Vec::new(), Vec::new()),
     };
-    let pid = process::spawn(name, caps, mandate_id)
-        .map_err(|e| format!("pornirea a eșuat: {}", e.description_ro()))?;
+    // Un agent pornit din consolă primește, ultimul, capătul de primire al
+    // canalului de conversație; consola păstrează capătul de trimitere.
+    let chat = mandate_id.map(|_| ipc::chat_pair());
+    if let Some((_, agent_end)) = chat {
+        caps.push(agent_end);
+        granted
+            .push("canalul de conversație cu administratorul (doar primire: spune <PID> <mesaj>)");
+    }
+    let pid = match process::spawn(name, caps, mandate_id) {
+        Ok(pid) => pid,
+        Err(e) => {
+            if let Some((console_end, agent_end)) = chat {
+                ipc::release(&console_end);
+                ipc::release(&agent_end);
+            }
+            return Err(format!("pornirea a eșuat: {}", e.description_ro()));
+        }
+    };
+    if let Some((console_end, _)) = chat {
+        CHATS.lock().insert(pid, console_end);
+    }
     say!(console::GREEN, "  proces {pid} „{name}” pornit în inelul 3");
     match mandate_id {
         Some(m) => say!(console::CYAN, " sub mandatul {m}\n"),
@@ -726,4 +755,79 @@ pub fn watch_step(id: u64, last: &mut u64) -> Result<usize, String> {
     }
     say!(console::CYAN, "\n");
     Ok(n)
+}
+
+// ---------------------------------------------------------------------------
+// spune: conversația cu un agent
+
+/// `spune <PID> <mesaj>`: trimite mesajul agentului pe canalul lui de conversație
+/// și întoarce răspunsul (agenții actuali nu au model AI: răspund programat).
+pub fn tell(arg: &str) -> Result<String, String> {
+    let usage = "folosire: spune <PID> <mesaj>";
+    let (pid_txt, text) = arg.trim().split_once(' ').ok_or(usage)?;
+    let pid = parse_id(pid_txt, "spune <PID> <mesaj>")?;
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(usage.to_string());
+    }
+    let info = process::info(pid).ok_or_else(|| format!("nu există procesul {pid}"))?;
+    let name = info.name;
+    // Canalele agenților terminați se eliberează aici.
+    let dead: Vec<TaskId> = CHATS
+        .lock()
+        .keys()
+        .copied()
+        .filter(|p| process::info(*p).is_none_or(|i| i.status != Status::Running))
+        .collect();
+    for p in dead {
+        if let Some(c) = CHATS.lock().remove(&p) {
+            ipc::release(&c);
+        }
+    }
+    if info.status != Status::Running {
+        return Err(format!("procesul {pid} „{name}” nu mai rulează"));
+    }
+    let Some(chat) = CHATS.lock().get(&pid).copied() else {
+        return Err(format!(
+            "procesul {pid} „{name}” nu are canal de conversație \
+             (îl primesc doar agenții porniți din consolă cu --mandat)"
+        ));
+    };
+    if scheduler::is_paused(pid) {
+        return Err(format!(
+            "procesul {pid} „{name}” este suspendat (reia-l întâi)"
+        ));
+    }
+    crate::klog!(Info, Services, "consolă → {name}#{pid}: {text}");
+    let mut reply = [0u8; djenner_abi::ipc::PAYLOAD_MAX];
+    let r = ipc::call_timeout(
+        chat,
+        djenner_abi::ipc::label::CHAT,
+        text.as_bytes(),
+        &mut reply,
+        CHAT_TIMEOUT_NS,
+    );
+    let h = match r {
+        Ok(h) => h,
+        Err(ErrorCode::Timeout) => {
+            return Err(format!(
+                "„{name}” nu a răspuns în 5 s (poate nu citește mesajele acum)"
+            ));
+        }
+        Err(ErrorCode::WouldBlock) => {
+            return Err(format!(
+                "„{name}” are deja mesaje necitite; încercați mai târziu"
+            ));
+        }
+        Err(ErrorCode::ChannelClosed) => {
+            return Err(format!("„{name}” nu mai ascultă pe canalul de conversație"));
+        }
+        Err(e) => return Err(format!("trimiterea a eșuat: {}", e.description_ro())),
+    };
+    let n = (h.payload_len as usize).min(reply.len());
+    let answer = String::from_utf8_lossy(&reply[..n]).into_owned();
+    crate::klog!(Info, Services, "{name}#{pid} → consolă: {answer}");
+    say!(console::CYAN, "  {name}#{pid}: ");
+    say!(console::WHITE, "{answer}\n");
+    Ok(answer)
 }

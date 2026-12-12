@@ -223,6 +223,88 @@ pub fn recv(h: Handle, buf: &mut [u8; MESSAGE_MAX]) -> SysResult<Received> {
     })
 }
 
+/// Primește un mesaj fără să aștepte: `Ok(None)` dacă nu există niciunul.
+pub fn try_recv(h: Handle, buf: &mut [u8; MESSAGE_MAX]) -> SysResult<Option<Received>> {
+    let mut caps = [0 as Handle; MAX_CAPS];
+    match sys(
+        Syscall::ChannelRecv,
+        [
+            u64::from(h),
+            buf.as_mut_ptr() as u64,
+            buf.len() as u64,
+            caps.as_mut_ptr() as u64,
+            djenner_abi::ipc::recv_flags::NONBLOCK,
+            0,
+        ],
+    ) {
+        Ok(_) => Ok(Some(Received {
+            header: MessageHeader::decode(buf)?,
+            caps,
+        })),
+        Err(ErrorCode::WouldBlock) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Un mesaj de la administrator (comanda `spune` din consolă).
+pub struct ChatMessage {
+    reply_to: Option<Handle>,
+    len: usize,
+    buf: [u8; MESSAGE_MAX],
+}
+
+impl ChatMessage {
+    /// Textul mesajului (UTF-8; ce nu e valid se ignoră).
+    pub fn text(&self) -> &str {
+        let p = &self.buf[HEADER_SIZE..HEADER_SIZE + self.len];
+        match core::str::from_utf8(p) {
+            Ok(s) => s,
+            Err(e) => core::str::from_utf8(&p[..e.valid_up_to()]).unwrap_or(""),
+        }
+    }
+
+    /// Trimite răspunsul și închide capătul de răspuns.
+    pub fn answer(self, text: &str) -> SysResult<()> {
+        let Some(r) = self.reply_to else {
+            return Err(ErrorCode::InvalidArgument);
+        };
+        let n = text.len().min(djenner_abi::ipc::PAYLOAD_MAX);
+        let mut cut = n;
+        while !text.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        let res = send(
+            r,
+            djenner_abi::ipc::label::CHAT,
+            MessageFlags::REPLY,
+            &text.as_bytes()[..cut],
+            &[],
+        );
+        let _ = handle_close(r);
+        res
+    }
+}
+
+/// Verifică (fără să aștepte) dacă administratorul a trimis un mesaj pe canalul
+/// de conversație. `Err` înseamnă că agentul nu are canal (sau s-a închis).
+pub fn chat_poll(chat: Handle) -> SysResult<Option<ChatMessage>> {
+    let mut buf = [0u8; MESSAGE_MAX];
+    let Some(m) = try_recv(chat, &mut buf)? else {
+        return Ok(None);
+    };
+    let n = m.header.cap_count as usize;
+    let call = m.header.flags.contains(MessageFlags::CALL) && n > 0;
+    let reply_to = call.then(|| m.caps[n - 1]);
+    for &c in &m.caps[..n.saturating_sub(usize::from(call))] {
+        let _ = handle_close(c);
+    }
+    Ok(Some(ChatMessage {
+        reply_to,
+        len: m.header.payload_len as usize,
+        buf,
+    }))
+}
+
 /// Trimite o cerere și așteaptă răspunsul (RPC). Răspunsul ajunge în `reply`.
 pub fn call(
     h: Handle,
@@ -347,6 +429,10 @@ pub struct AgentCaps {
     pub directory: Handle,
     pub factory: Option<Handle>,
     pub sysinfo: Option<Handle>,
+    /// Locul canalului de conversație cu administratorul. Îl primesc doar agenții
+    /// porniți din consolă (`porneste … --mandat`); pentru ceilalți, [`chat_poll`]
+    /// pe acest handle întoarce o eroare, iar agentul nu are conversație.
+    pub chat: Handle,
 }
 
 /// Calculează handle-urile [`AgentCaps`] din mandat.
@@ -365,6 +451,7 @@ pub fn agent_caps(info: &MandateInfo) -> AgentCaps {
         directory: 1,
         factory,
         sysinfo,
+        chat: next + Handle::from(sysinfo.is_some()),
     }
 }
 
