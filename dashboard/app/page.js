@@ -35,6 +35,7 @@ export default async function Home() {
       <section className="grid">
         <RunPanel task="qemu" label="Pornește DJENNER în QEMU" initial={s.runs.qemu} />
         <RunPanel task="check" label="Verificări automate" initial={s.runs.check} />
+        <RunPanel task="image" label="Construiește și testează ISO-ul" initial={s.runs.image} />
       </section>
 
       <section className="grid">

@@ -10,9 +10,9 @@ Fiecare etapă se încheie doar când testele ei trec. Bifele se pun numai după
 - [x] Specificația DACP (`ai/protocol/DACP.md`)
 - [x] Imaginea Docker de dezvoltare construită; `check` trece în container (QEMU 7.2, OVMF, rustc 1.100.1, clang 14, Python 3.11)
 - [x] QEMU + OVMF verificate în container: firmware-ul UEFI pornește până la `UEFI Interactive Shell v2.2`
-- [ ] CI GitHub verificat *(repository-ul nu are încă remote)*
+- [ ] CI GitHub verificat *(workflow-ul există; job-ul nu pornește: contul GitHub e blocat din cauza facturării — de rezolvat de proprietar)*
 
-## v0.1 — Kernelul pornește în QEMU
+## v0.1 — Kernelul pornește în QEMU (încheiat în QEMU, 2026-12-12)
 
 | # | Milestone | Criteriu de acceptare (test) | Stare |
 |---|---|---|---|
@@ -24,7 +24,7 @@ Fiecare etapă se încheie doar când testele ei trec. Bifele se pun numai după
 | M6 | Scheduler | 3 task-uri preemptate round-robin; fiecare progresează | gata — fire ale kernelului cu stive proprii, comutare la ieșirea din întrerupere, cedare voluntară (`int 0x81`); SCH-01 trece |
 | M7 | IPC + capabilități | Ping-pong între 2 task-uri pe canal, 10 000 de mesaje; trimiterea fără `SEND` → `PermissionDenied` | gata — canale cu cozi de 64, blocare fără treziri pierdute, spații de capabilități per task, `derive`/`transfer`; IPC-01 (~568 000 mesaje/s în QEMU TCG) și IPC-02 trec |
 | M8 | Servicii de bază | Serviciile `log` și `monitor` răspund la `PING`/`STATUS` prin IPC | gata — `log` și `monitor` ca task-uri separate, doar prin IPC, răspunsuri text în română; SVC-01 trece |
-| M9 | Imagine bootabilă | Imagine disc/ISO UEFI care pornește în QEMU și într-o VM Proxmox | planificat |
+| M9 | Imagine bootabilă | Imagine disc/ISO UEFI care pornește în QEMU și într-o VM Proxmox | gata în QEMU — `scripts/make-image.sh` produce un ISO UEFI hibrid (17 MiB); IMG-01 îl pornește ca CD și ca disc brut. **Proxmox: neverificat** (necesită o VM Proxmox) |
 
 ## Pista paralelă L — laboratorul AI pe host (Docker)
 Docker nu rulează kernelul DJENNER. Laboratorul servește la prototiparea părții AI până când

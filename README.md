@@ -4,8 +4,10 @@ Sistem de operare nou, independent de Linux și Windows, proiectat pentru inteli
 microkernel propriu în Rust pentru x86-64, securitate prin capabilități și AI ca serviciu de
 sistem controlat (fără GPU obligatoriu), administrat în limba română.
 
-> **Stare: v0.1 în lucru — M1 și M2 gata.** Bootloaderul UEFI propriu încarcă microkernelul
-> DJENNER, care pornește în QEMU, își afișează jurnalul pe ecran și își rulează testele interne.
+> **Stare: v0.1 încheiat în QEMU.** Bootloader UEFI propriu, microkernel cu întreruperi,
+> memorie virtuală și heap, timer APIC, scheduler preemptiv, IPC cu capabilități și primele
+> servicii (`log`, `monitor`). 13 teste interne trec la fiecare pornire. Nu a fost testat încă
+> pe hardware real sau în Proxmox.
 
 > Vezi [ROADMAP.md](ROADMAP.md).
 
@@ -38,14 +40,24 @@ docker compose up -d dashboard
 ```powershell
 docker compose build
 docker compose run --rm check
-docker compose run --rm qemu      # după milestone-urile M1/M2
+docker compose run --rm qemu      # pornește kernelul și rulează testele interne
 ```
+
+**Imagine bootabilă** (ISO UEFI, pentru QEMU/Proxmox; poate fi scrisă pe un stick USB):
+```powershell
+docker compose run --rm dev bash scripts/make-image.sh     # -> target/image/djenner-os.iso
+docker compose run --rm dev bash scripts/image-test.sh     # testul IMG-01
+```
+Imaginea se află în volumul Docker `target-linux`; copierea pe un stick USB rămâne o decizie
+a administratorului.
 
 ## Structură
 ```text
 boot/        bootloader UEFI (djenner-boot)
 kernel/      microkernelul
-core/abi/    interfețe binare comune (no_std) — implementat
+core/abi/    interfețe binare comune (no_std)
+core/elf/    cititor ELF64 (folosit de bootloader)
+core/mm/     algoritmii de memorie (cadre, heap), testați pe host
 hardware/    HAL de calcul (CPU/GPU/NPU)
 drivers/     drivere
 services/    servicii de sistem (log, monitor, storage, net, users, update)

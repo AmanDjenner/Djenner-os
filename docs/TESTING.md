@@ -39,6 +39,8 @@
 | SCH-01 | sched | 3 task-uri fără cedare progresează în fiecare din 3 ferestre de 100 ms; se termină curat | T3 | **trece** |
 | IPC-01 | ipc | 10 000 de drumuri ping-pong între 2 task-uri, conținut și expeditor verificate; debit raportat | T3 | **trece** |
 | IPC-02 | ipc + cap | Fără `SEND` → `PermissionDenied`; `derive` nu crește drepturile; transfer fără `GRANT` refuzat; handle invalid; canal închis | T3 | **trece** |
+| IMG-01 | imagine | ISO-ul de test pornește în QEMU ca CD și ca disc brut (stick USB), toate testele T3 trec | T3 | **trece** |
+| IMG-02 | imagine | ISO-ul pornește într-o VM Proxmox | manual | neverificat |
 | SVC-01 | servicii | `log`/`monitor` răspund la `PING`/`STATUS`, refuză etichete necunoscute; `LOG_WRITE` ajunge în jurnal | T3 | **trece** |
 
 Testele cu starea „definit” nu există încă în cod. Nu se marchează ca trecute până nu rulează.

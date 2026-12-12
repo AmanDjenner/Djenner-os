@@ -53,6 +53,6 @@ export async function projectState() {
     serial: stripAnsi(serial),
     commits,
     screenshotTime,
-    runs: { check: await lastRun('check'), qemu: await lastRun('qemu') },
+    runs: { check: await lastRun('check'), qemu: await lastRun('qemu'), image: await lastRun('image') },
   };
 }

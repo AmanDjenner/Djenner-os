@@ -11,6 +11,7 @@ export const dynamic = 'force-dynamic';
 const TASKS = {
   check: { args: ['scripts/check.sh'], title: 'Verificări (format, clippy, teste, build)' },
   qemu: { args: ['scripts/qemu-screenshot.sh'], title: 'Pornire DJENNER în QEMU' },
+  image: { args: ['scripts/image-test.sh'], title: 'Imagine ISO bootabilă (construire + test)' },
 };
 
 let running = null;
