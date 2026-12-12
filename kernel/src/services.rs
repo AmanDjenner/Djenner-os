@@ -73,6 +73,20 @@ pub fn start() -> Result<(), ErrorCode> {
         Rights::READ,
     );
     register("monitor", "monitor", Domain::Services, alloc::vec![sysinfo])?;
+    // Serviciul de rețea pornește doar dacă există o placă virtio-net (ADR-0010).
+    if let Some(nic) = crate::pci::virtio_net() {
+        let dev = Cap::new(ObjectKind::Device, u64::from(nic.address), Rights::MANAGE);
+        register("retea", "retea", Domain::LocalNetwork, alloc::vec![dev])?;
+        let client = REGISTRY
+            .lock()
+            .iter()
+            .find(|e| e.name == "retea")
+            .map(|e| e.client);
+        if let Some(c) = client.and_then(|h| crate::cap::get(h).ok()) {
+            crate::pci::bind(nic.address, c);
+        }
+        crate::pci::start_delivery()?;
+    }
     Ok(())
 }
 
@@ -132,6 +146,25 @@ pub fn call(name: &str, lbl: u32, payload: &[u8]) -> Result<(MessageHeader, Stri
     let m = ipc::call(client, lbl, payload, &mut buf)?;
     let text = String::from_utf8_lossy(&buf[..m.payload_len as usize]).into_owned();
     Ok((m, text))
+}
+
+/// Ca [`call`], dar întoarce răspunsul binar și `Err(text)` dacă serviciul a
+/// răspuns cu indicatorul `ERROR` (explicația lui, în română).
+pub fn call_bytes(name: &str, lbl: u32, payload: &[u8]) -> Result<Vec<u8>, String> {
+    let client = REGISTRY
+        .lock()
+        .iter()
+        .find(|e| e.name == name)
+        .map(|e| e.client)
+        .ok_or_else(|| alloc::format!("serviciul „{name}” nu rulează"))?;
+    let mut buf = alloc::vec![0u8; PAYLOAD_MAX];
+    let m =
+        ipc::call(client, lbl, payload, &mut buf).map_err(|e| String::from(e.description_ro()))?;
+    buf.truncate(m.payload_len as usize);
+    if m.flags.contains(djenner_abi::ipc::MessageFlags::ERROR) {
+        return Err(String::from_utf8_lossy(&buf).into_owned());
+    }
+    Ok(buf)
 }
 
 /// Statisticile întoarse de syscall-ul `SystemInfo`.

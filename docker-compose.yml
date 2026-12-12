@@ -37,17 +37,50 @@ services:
     <<: *dev
     command: bash scripts/check.sh
 
+  # QEMU rulează în rețeaua internă `lab` (fără ieșire în internet, ADR-0010).
   qemu:
     <<: *dev
+    networks: [lab]
+    # Testele v0.3 vorbesc cu modelul local (ADR-0011); modelul: scripts/model-download.sh.
+    depends_on: [llm]
+    environment: &lab-env
+      CARGO_TARGET_DIR: /work/target
+      CARGO_NET_OFFLINE: "true"
+      DJENNER_LAB: "1"
     command: bash scripts/qemu-run.sh --test
 
-  # DJENNER OS interactiv, cu ecranul în browser: http://localhost:6080/vnc.html
-  # (noVNC + websockify; ascultă DOAR pe 127.0.0.1).
+  # DJENNER OS interactiv, în rețeaua internă `lab`. Ecranul ajunge în browser prin
+  # serviciul `novnc`: http://localhost:6080/vnc.html (DOAR pe 127.0.0.1).
   vm:
     <<: *dev
+    networks: [lab]
+    environment:
+      <<: *lab-env
+      DJENNER_VNC_LISTEN: "0.0.0.0"
+    command: bash scripts/vm-web.sh
+
+  # Puntea browser → ecranul VM-ului (websockify). Singurul container cu port publicat
+  # spre VM; legat doar de 127.0.0.1.
+  novnc:
+    image: djenner-os/dev:0.1
+    networks: [default, lab]
     ports:
       - "127.0.0.1:6080:6080"
-    command: bash scripts/vm-web.sh
+    command: websockify --web /usr/share/novnc 0.0.0.0:6080 vm:5900
+
+  # Model de limbaj local (llama.cpp server, API compatibil OpenAI). Ascultă DOAR pe
+  # 127.0.0.1; VM-ul DJENNER ajunge la el prin rețeaua internă Docker (docs/AI_RUNTIME.md).
+  # Modelul: ./models/$DJENNER_MODEL (descărcat cu scripts/model-download.sh).
+  llm:
+    image: ghcr.io/ggml-org/llama.cpp:server
+    networks: [default, lab]
+    volumes:
+      - ./models:/models:ro
+    ports:
+      - "127.0.0.1:8080:8080"
+    command: >
+      -m /models/${DJENNER_MODEL:-qwen2.5-3b-instruct-q4_k_m.gguf}
+      --host 0.0.0.0 --port 8080 -c 4096 -t 4 --no-webui
 
   dashboard:
     <<: *dev
@@ -64,6 +97,11 @@ services:
     ports:
       - "127.0.0.1:3000:3000"
     command: bash -c "[ -d node_modules/next ] || npm ci; npm run build && npm run start"
+
+networks:
+  # Laboratorul izolat: containerele din `lab` nu au rută spre internet.
+  lab:
+    internal: true
 
 volumes:
   dashboard-node-modules:

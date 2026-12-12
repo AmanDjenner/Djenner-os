@@ -17,13 +17,14 @@ for f in /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd /usr/share
 done
 [[ -n "$OVMF_CODE" ]] || { echo "EROARE: OVMF lipsește" >&2; exit 2; }
 
+source "$ROOT/scripts/qemu-net.sh"
 run() {
   local label="$1"; shift
   local log="$TARGET_DIR/image/serial-$label.log"
   local rc=0
   timeout "$TIMEOUT_S" qemu-system-x86_64 -machine q35 -m 256M -cpu max \
     -drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE" \
-    "$@" \
+    "$@" "${NET_ARGS[@]}" \
     -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
     -no-reboot -display none -serial "file:$log" || rc=$?
   local summary

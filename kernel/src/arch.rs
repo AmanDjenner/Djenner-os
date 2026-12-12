@@ -32,6 +32,26 @@ pub unsafe fn inb(port: u16) -> u8 {
     value
 }
 
+/// # Safety
+/// Ca la [`outb`], pentru 32 de biți.
+pub unsafe fn outl(port: u16, value: u32) {
+    // SAFETY: delegat apelantului.
+    unsafe {
+        asm!("out dx, eax", in("dx") port, in("eax") value, options(nomem, nostack, preserves_flags))
+    };
+}
+
+/// # Safety
+/// Ca la [`inb`], pentru 32 de biți.
+pub unsafe fn inl(port: u16) -> u32 {
+    let value: u32;
+    // SAFETY: delegat apelantului.
+    unsafe {
+        asm!("in eax, dx", out("eax") value, in("dx") port, options(nomem, nostack, preserves_flags))
+    };
+    value
+}
+
 /// `true` dacă întreruperile sunt activate (RFLAGS.IF).
 pub fn interrupts_enabled() -> bool {
     let flags: u64;

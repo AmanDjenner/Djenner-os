@@ -831,3 +831,175 @@ pub fn tell(arg: &str) -> Result<String, String> {
     say!(console::WHITE, "{answer}\n");
     Ok(answer)
 }
+
+// ---------------------------------------------------------------------------
+// rețea (serviciul `retea`, ADR-0010)
+
+fn net_status() -> Result<djenner_abi::net::NetStatus, String> {
+    let b = services::call_bytes("retea", djenner_abi::net::STATUS, &[]).map_err(|e| {
+        if e.contains("nu rulează") {
+            "serviciul de rețea nu rulează (nicio placă virtio-net detectată)".to_string()
+        } else {
+            e
+        }
+    })?;
+    djenner_abi::net::NetStatus::decode(&b).map_err(|_| "răspuns invalid de la retea".to_string())
+}
+
+fn ip_txt(ip: [u8; 4]) -> String {
+    format!("{}.{}.{}.{}", ip[0], ip[1], ip[2], ip[3])
+}
+
+/// Adresa IPv4 dată direct sau rezolvată prin DNS.
+fn resolve(target: &str) -> Result<[u8; 4], String> {
+    if let Some(ip) = djenner_abi::net::parse_ipv4(target) {
+        return Ok(ip);
+    }
+    let b = services::call_bytes("retea", djenner_abi::net::DNS, target.as_bytes())?;
+    b.get(..4)
+        .and_then(|x| x.try_into().ok())
+        .ok_or_else(|| "răspuns DNS invalid".to_string())
+}
+
+/// `retea`: starea generală a rețelei.
+pub fn net_overview() -> Result<(), String> {
+    let s = net_status()?;
+    let pid = services::pid_of("retea").unwrap_or(0);
+    say!(
+        console::YELLOW,
+        "  rețea: serviciul retea (proces {pid}, inelul 3) · driver virtio-net · stiva smoltcp\n"
+    );
+    say!(
+        console::WHITE,
+        "    stare:     {}\n",
+        if s.dhcp == 1 {
+            "configurată prin DHCP"
+        } else {
+            "fără adresă încă (DHCP în curs)"
+        }
+    );
+    say!(
+        console::WHITE,
+        "    adresă:    {}/{}\n",
+        ip_txt(s.ip),
+        s.prefix
+    );
+    say!(console::WHITE, "    ruta:      {}\n", ip_txt(s.gateway));
+    say!(console::WHITE, "    DNS:       {}\n", ip_txt(s.dns));
+    say!(
+        console::WHITE,
+        "    trafic:    {} cadre primite · {} trimise · {} erori · {} întreruperi\n",
+        s.rx_frames,
+        s.tx_frames,
+        s.errors,
+        s.irqs
+    );
+    say!(
+        console::GRAY,
+        "    laborator izolat: fără internet; modelul local la llm:8080 (ADR-0010)\n"
+    );
+    Ok(())
+}
+
+/// `interfete`: interfețele de rețea.
+pub fn net_interfaces() -> Result<(), String> {
+    let s = net_status()?;
+    let m = s.mac;
+    let nic = crate::pci::virtio_net();
+    say!(
+        console::WHITE,
+        "  eth0  virtio-net {}  MAC {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}  {}  {}/{}\n",
+        nic.map_or(String::new(), |n| format!(
+            "{:04x}:{:04x}",
+            n.vendor, n.device
+        )),
+        m[0],
+        m[1],
+        m[2],
+        m[3],
+        m[4],
+        m[5],
+        if s.link_up == 1 {
+            "activă"
+        } else {
+            "inactivă"
+        },
+        ip_txt(s.ip),
+        s.prefix
+    );
+    Ok(())
+}
+
+/// `ip`: configurația IP.
+pub fn net_ip() -> Result<(), String> {
+    let s = net_status()?;
+    say!(console::WHITE, "  eth0: inet {}/{}", ip_txt(s.ip), s.prefix);
+    say!(
+        console::GRAY,
+        " ({})\n",
+        if s.dhcp == 1 {
+            "DHCP"
+        } else {
+            "neconfigurată"
+        }
+    );
+    say!(
+        console::WHITE,
+        "  ruta implicită: via {}\n",
+        ip_txt(s.gateway)
+    );
+    say!(console::WHITE, "  server DNS: {}\n", ip_txt(s.dns));
+    Ok(())
+}
+
+/// `ping <adresa|nume>`: 4 cereri ICMP echo.
+pub fn net_ping(arg: &str) -> Result<(), String> {
+    let target = arg.trim();
+    if target.is_empty() {
+        return Err("folosire: ping <adresa sau nume>".to_string());
+    }
+    let ip = resolve(target)?;
+    say!(console::WHITE, "  ping {target} ({}):\n", ip_txt(ip));
+    let mut ok = 0;
+    for seq in 1..=4 {
+        let mut p = Vec::from(ip);
+        p.extend_from_slice(&1000u32.to_le_bytes());
+        match services::call_bytes("retea", djenner_abi::net::PING, &p) {
+            Ok(b) if b.len() >= 4 => {
+                let us = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+                say!(
+                    console::GREEN,
+                    "    răspuns de la {}: secvența {seq}, {}.{:03} ms\n",
+                    ip_txt(ip),
+                    us / 1000,
+                    us % 1000
+                );
+                ok += 1;
+            }
+            Ok(_) => say!(console::RED, "    secvența {seq}: răspuns invalid\n"),
+            Err(e) => say!(console::RED, "    secvența {seq}: {e}\n"),
+        }
+    }
+    say!(console::GRAY, "  {ok} din 4 răspunsuri\n");
+    Ok(())
+}
+
+/// `dns <domeniu>`.
+pub fn net_dns(arg: &str) -> Result<(), String> {
+    let name = arg.trim();
+    if name.is_empty() {
+        return Err("folosire: dns <domeniu>".to_string());
+    }
+    let ip = resolve(name)?;
+    say!(console::GREEN, "  {name} → {}\n", ip_txt(ip));
+    Ok(())
+}
+
+/// `conexiuni`: conexiunile deschise ale serviciului de rețea.
+pub fn net_connections() -> Result<(), String> {
+    let b = services::call_bytes("retea", djenner_abi::net::CONNECTIONS, &[])?;
+    for line in String::from_utf8_lossy(&b).lines() {
+        say!(console::WHITE, "  {line}\n");
+    }
+    Ok(())
+}

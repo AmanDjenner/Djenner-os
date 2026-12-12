@@ -22,7 +22,12 @@ pub mod flags {
     pub const PRESENT: u64 = 1;
     pub const WRITABLE: u64 = 1 << 1;
     pub const USER: u64 = 1 << 2;
+    pub const WRITE_THROUGH: u64 = 1 << 3;
+    pub const CACHE_DISABLE: u64 = 1 << 4;
     pub const HUGE: u64 = 1 << 7;
+    /// Bit liber (AVL): pagina e memoria unui dispozitiv, nu un cadru din PMM;
+    /// nu se eliberează niciodată în alocatorul de cadre.
+    pub const DEVICE: u64 = 1 << 9;
     pub const NO_EXECUTE: u64 = 1 << 63;
 }
 const ADDR_MASK: u64 = 0x000F_FFFF_FFFF_F000;
@@ -352,6 +357,17 @@ pub fn map_user(
     Ok(())
 }
 
+/// Mapează în spațiul utilizator registrele unui dispozitiv (necacheat, fără
+/// execuție, marcate [`flags::DEVICE`]: nu se eliberează niciodată în PMM).
+pub fn map_user_device(pml4: u64, virt: u64, phys: u64) -> Result<(), ErrorCode> {
+    map_user(pml4, virt, phys, true, false)?;
+    let e = user_leaf(pml4, virt).ok_or(ErrorCode::InvalidArgument)?;
+    // SAFETY: intrarea tocmai a fost scrisă de `map_user`.
+    unsafe { *e |= flags::DEVICE | flags::CACHE_DISABLE | flags::WRITE_THROUGH };
+    invlpg(virt);
+    Ok(())
+}
+
 /// Intrarea de nivel 1 a unei pagini utilizator, dacă tabelele există.
 fn user_leaf(pml4: u64, virt: u64) -> Option<*mut u64> {
     if virt >= USER_END {
@@ -401,6 +417,10 @@ pub fn unmap_user(pml4: u64, virt: u64) -> Result<u64, ErrorCode> {
     if v & flags::PRESENT == 0 {
         return Err(ErrorCode::NotFound);
     }
+    // Paginile de dispozitiv nu sunt cadre din PMM: nu pot fi demapate pentru eliberare.
+    if v & flags::DEVICE != 0 {
+        return Err(ErrorCode::InvalidArgument);
+    }
     // SAFETY: ca mai sus.
     unsafe { *e = 0 };
     invlpg(virt);
@@ -418,6 +438,8 @@ fn free_table(table: u64, level: u32) -> usize {
         let phys = v & ADDR_MASK;
         if level > 0 {
             freed += free_table(phys, level - 1);
+        } else if v & flags::DEVICE != 0 {
+            continue; // registrele dispozitivului nu se întorc în PMM
         }
         let _ = free_frame(phys);
         freed += 1;
@@ -472,6 +494,10 @@ fn user_chunks(
     while va < end {
         let pte = user_page(pml4, va).ok_or(ErrorCode::InvalidArgument)?;
         if write && pte & flags::WRITABLE == 0 {
+            return Err(ErrorCode::InvalidArgument);
+        }
+        // Registrele unui dispozitiv nu sunt buffere pentru syscall-uri.
+        if pte & flags::DEVICE != 0 {
             return Err(ErrorCode::InvalidArgument);
         }
         va += PAGE_SIZE;

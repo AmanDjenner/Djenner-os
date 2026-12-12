@@ -83,6 +83,11 @@ fn on_spurious(_: &mut InterruptFrame) {
     // Întreruperile false nu primesc EOI (specificația Intel SDM 10.9).
 }
 
+/// Identificatorul APIC al procesorului (destinația mesajelor MSI).
+pub fn id() -> u32 {
+    read(REG_ID) >> 24
+}
+
 /// Confirmă sfârșitul întreruperii curente.
 pub fn eoi() {
     write(REG_EOI, 0);

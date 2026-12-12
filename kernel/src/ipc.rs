@@ -273,10 +273,21 @@ pub fn send_caps(
     enqueue(c, header, payload, true, || cap::remove_many(handles))
 }
 
+/// Cât așteaptă o primire.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Wait {
+    /// Deloc: `WouldBlock` dacă nu există mesaj.
+    No,
+    /// Până la primul mesaj (sau închiderea canalului).
+    Forever,
+    /// Până la momentul dat (ns de la pornire); apoi `Timeout`.
+    Until(u64),
+}
+
 fn recv_endpoint(
     idx: usize,
     buf: &mut [u8],
-    block: bool,
+    wait: Wait,
 ) -> Result<(MessageHeader, Vec<Cap>), ErrorCode> {
     let me = scheduler::current_id();
     loop {
@@ -301,11 +312,20 @@ fn recv_endpoint(
         if ep.closed {
             return Err(ErrorCode::ChannelClosed);
         }
-        if !block {
-            return Err(ErrorCode::WouldBlock);
+        match wait {
+            Wait::No => return Err(ErrorCode::WouldBlock),
+            Wait::Forever => {
+                ep.waiting_receiver = Some(me);
+                scheduler::prepare_block();
+            }
+            Wait::Until(deadline) => {
+                if crate::time::uptime_ns() >= deadline {
+                    return Err(ErrorCode::Timeout);
+                }
+                ep.waiting_receiver = Some(me);
+                scheduler::prepare_block_until(deadline);
+            }
         }
-        ep.waiting_receiver = Some(me);
-        scheduler::prepare_block();
         drop(eps);
         scheduler::yield_now();
     }
@@ -317,10 +337,10 @@ fn recv_endpoint(
 pub fn recv_caps(
     h: Handle,
     buf: &mut [u8],
-    block: bool,
+    wait: Wait,
 ) -> Result<(MessageHeader, Vec<Handle>), ErrorCode> {
     let c = cap::check(h, ObjectKind::Channel, Rights::RECV)?;
-    let (header, caps) = recv_endpoint(c.object as usize, buf, block)?;
+    let (header, caps) = recv_endpoint(c.object as usize, buf, wait)?;
     let handles: Vec<Handle> = caps.into_iter().map(cap::insert).collect();
     Ok((
         MessageHeader {
@@ -333,7 +353,7 @@ pub fn recv_caps(
 
 /// Primește un mesaj fără să aștepte capabilități (cele primite sunt închise).
 pub fn recv(h: Handle, buf: &mut [u8]) -> Result<MessageHeader, ErrorCode> {
-    let (header, handles) = recv_caps(h, buf, true)?;
+    let (header, handles) = recv_caps(h, buf, Wait::Forever)?;
     for x in handles {
         let _ = close(x);
     }
@@ -364,13 +384,34 @@ pub fn call(
         release(&mine_cap);
         return Err(e);
     }
-    let r = recv_endpoint(mine, reply, true);
+    let r = recv_endpoint(mine, reply, Wait::Forever);
     release(&mine_cap);
     let (h, caps) = r?;
     for x in caps {
         release(&x);
     }
     Ok(MessageHeader { cap_count: 0, ..h })
+}
+
+/// Adaugă o referință la capătul unei capabilități ținute de kernel în afara
+/// spațiilor de capabilități (se eliberează cu [`release`]).
+pub fn retain(c: &Cap) {
+    if c.kind == ObjectKind::Channel {
+        add_ref(c.object);
+    }
+}
+
+/// Trimite, fără să aștepte, un mesaj al kernelului (expeditor 0, fără capabilități)
+/// pe capătul `c` ținut de kernel. `WouldBlock` dacă coada destinației e plină.
+pub fn post(c: Cap, label: u32, payload: &[u8]) -> Result<(), ErrorCode> {
+    if c.kind != ObjectKind::Channel || !c.rights.contains(Rights::SEND) {
+        return Err(ErrorCode::PermissionDenied);
+    }
+    let header = MessageHeader {
+        sender: 0,
+        ..header_for(label, MessageFlags::NONE, payload)?
+    };
+    enqueue(c, header, payload, false, || Ok(Vec::new()))
 }
 
 /// Canalul de conversație dintre consolă și un agent: `(capătul consolei, doar
@@ -415,7 +456,7 @@ pub fn call_timeout(
     }
     let deadline = crate::time::uptime_ns() + timeout_ns;
     let r = loop {
-        match recv_endpoint(mine, reply, false) {
+        match recv_endpoint(mine, reply, Wait::No) {
             Err(ErrorCode::WouldBlock) if crate::time::uptime_ns() < deadline => {
                 scheduler::sleep_until(crate::time::uptime_ns() + 10_000_000);
             }

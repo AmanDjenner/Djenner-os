@@ -2,6 +2,21 @@
 
 Doar ce a fost verificat apare ca „gata”. Detaliile testelor: docs/TESTING.md.
 
+## v0.3 (în lucru) — etapa A: rețea (verificat în QEMU)
+### Adăugat
+* Kernel: enumerare PCI, BAR-uri, MSI-X, firul „livrare-irq”; capabilitatea `Device`;
+  syscall-urile `DeviceInfo`, `DeviceConfigRead`, `DeviceMap`, `DmaAlloc` (ADR-0010).
+* Serviciul `retea` în inelul 3: driver virtio-net și stiva smoltcp (Ethernet, ARP, IPv4,
+  ICMP, UDP, TCP, DHCP, DNS); protocolul IPC `djenner_abi::net`.
+* `ChannelRecv` cu termen (`recv_flags::TIMEOUT`); heap opțional în `djenner_rt`.
+* Consola: `retea`, `interfete`, `ip`, `ping`, `dns`, `conexiuni`.
+* Laborator izolat: rețeaua Docker internă `lab`; `novnc` separat; serviciul `llm`
+  (llama.cpp, modelul local Qwen2.5-3B-Instruct, `scripts/model-download.sh`).
+* Teste NET-01…NET-07; 2 teste ABI noi.
+
+### Corectat
+* MEM-01 măsura contorul global de cadre cu preempțiune activă.
+
 ## v0.2.2 — 2026-12-12 (verificat în QEMU)
 ### Adăugat
 * `spune <PID> <mesaj>`: conversație între consolă și un agent, pe un canal separat creat de

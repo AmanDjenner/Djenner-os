@@ -73,11 +73,24 @@ pub enum Syscall {
     /// Copiază mandatul procesului curent (`Mandate::encode`) și consumul lui.
     /// `(buf_ptr, buf_len)`; `NotFound` dacă procesul nu lucrează sub mandat.
     MandateQuery = 0x60,
+
+    /// Descrierea dispozitivului (`crate::device::DeviceInfo`). `(device_handle, buf_ptr, buf_len)`.
+    DeviceInfo = 0x80,
+    /// Citește spațiul de configurare PCI. `(device_handle, offset, len)`, `len` ∈ {1, 2, 4};
+    /// retur în `rdx`: valoarea. Scrierea nu e permisă (ADR-0010).
+    DeviceConfigRead = 0x81,
+    /// Mapează un BAR de memorie, necacheat. `(device_handle, bar, offset, len)`;
+    /// retur în `rdx`: adresa virtuală în proces.
+    DeviceMap = 0x82,
+    /// O pagină fizică pentru DMA (scăzută din cota procesului). `(device_handle)`;
+    /// retur în `rax` = 0, `rdx`: adresa virtuală; adresa fizică e scrisă la `phys_ptr`
+    /// dacă `rsi` ≠ 0.
+    DmaAlloc = 0x83,
 }
 
 impl Syscall {
     /// Toate syscall-urile definite.
-    pub const ALL: [Syscall; 20] = [
+    pub const ALL: [Syscall; 24] = [
         Self::Log,
         Self::Yield,
         Self::Exit,
@@ -98,6 +111,10 @@ impl Syscall {
         Self::ServiceConnect,
         Self::SystemInfo,
         Self::MandateQuery,
+        Self::DeviceInfo,
+        Self::DeviceConfigRead,
+        Self::DeviceMap,
+        Self::DmaAlloc,
     ];
 
     /// Numărul stabil al syscall-ului.
@@ -129,6 +146,10 @@ impl Syscall {
             0x50 => Self::ServiceConnect,
             0x51 => Self::SystemInfo,
             0x60 => Self::MandateQuery,
+            0x80 => Self::DeviceInfo,
+            0x81 => Self::DeviceConfigRead,
+            0x82 => Self::DeviceMap,
+            0x83 => Self::DmaAlloc,
             _ => return None,
         })
     }
@@ -150,7 +171,19 @@ mod tests {
 
     #[test]
     fn numerele_necunoscute_sunt_respinse() {
-        for n in [0x05, 0x0f, 0x14, 0x24, 0x32, 0x42, 0x52, 0x61, u64::MAX] {
+        for n in [
+            0x05,
+            0x0f,
+            0x14,
+            0x24,
+            0x32,
+            0x42,
+            0x52,
+            0x61,
+            0x7f,
+            0x84,
+            u64::MAX,
+        ] {
             assert_eq!(Syscall::from_number(n), None);
         }
     }

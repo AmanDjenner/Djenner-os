@@ -41,14 +41,19 @@ pub mod label {
     /// Conversația administratorului cu un agent (`spune <PID> <mesaj>` în consolă):
     /// payload = text UTF-8; răspunsul (text) vine pe capătul de răspuns al apelului.
     pub const CHAT: u32 = 0x0800;
+    /// Trimis de kernel (expeditor 0) pe canalul unui serviciu-driver: dispozitivul lui
+    /// a generat o întrerupere (ADR-0010). Payload: 4 octeți, numărul de întreruperi.
+    pub const IRQ: u32 = 0x0801;
 }
 
 /// Indicatorii syscall-ului `ChannelRecv` (al 5-lea argument).
 pub mod recv_flags {
     /// Nu așteaptă: dacă nu există niciun mesaj, întoarce `ErrorCode::WouldBlock`.
     pub const NONBLOCK: u64 = 1;
+    /// Așteaptă cel mult termenul din al 6-lea argument (ns); apoi `ErrorCode::Timeout`.
+    pub const TIMEOUT: u64 = 2;
     /// Toți indicatorii cunoscuți; ceilalți biți sunt refuzați cu `InvalidArgument`.
-    pub const KNOWN: u64 = NONBLOCK;
+    pub const KNOWN: u64 = NONBLOCK | TIMEOUT;
 }
 
 /// Indicatori ai mesajului.
@@ -247,6 +252,7 @@ mod tests {
     #[test]
     fn eticheta_conversatiei_nu_se_suprapune() {
         const { assert!(label::CHAT > label::SHUTDOWN && label::CHAT < label::SERVICE_BASE) };
-        const { assert!(recv_flags::KNOWN & !recv_flags::NONBLOCK == 0) };
+        const { assert!(recv_flags::KNOWN == recv_flags::NONBLOCK | recv_flags::TIMEOUT) };
+        const { assert!(label::IRQ != label::CHAT && label::IRQ < label::SERVICE_BASE) };
     }
 }

@@ -12,14 +12,20 @@ TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 OVMF_CODE=/usr/share/OVMF/OVMF_CODE_4M.fd
 [[ -f "$OVMF_CODE" ]] || OVMF_CODE=/usr/share/OVMF/OVMF_CODE.fd
 
-websockify --web /usr/share/novnc 0.0.0.0:6080 127.0.0.1:5900 >/dev/null 2>&1 &
-WS=$!
-trap 'kill $WS 2>/dev/null || true' EXIT
+# În rețeaua `lab`, ecranul e servit de containerul `novnc`; altfel, de websockify local.
+VNC_LISTEN="${DJENNER_VNC_LISTEN:-127.0.0.1}"
+if [[ "$VNC_LISTEN" == "127.0.0.1" ]]; then
+  websockify --web /usr/share/novnc 0.0.0.0:6080 127.0.0.1:5900 >/dev/null 2>&1 &
+  WS=$!
+  trap 'kill $WS 2>/dev/null || true' EXIT
+fi
 
 echo "DJENNER OS pornește. Deschideți: http://localhost:6080/vnc.html?autoconnect=1&resize=scale"
 echo "Jurnalul serial apare mai jos. Comanda „oprire” din consolă închide mașina virtuală."
+source "$ROOT/scripts/qemu-net.sh"
 qemu-system-x86_64 -machine q35 -m 512M -cpu max \
   -drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE" \
   -cdrom "$TARGET_DIR/image/djenner-os.iso" \
-  -vnc 127.0.0.1:0 -serial stdio \
-  -monitor unix:/tmp/djenner-monitor,server,nowait
+  -vnc "$VNC_LISTEN:0" -serial stdio \
+  -monitor unix:/tmp/djenner-monitor,server,nowait \
+  "${NET_ARGS[@]}"

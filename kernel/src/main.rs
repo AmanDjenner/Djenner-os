@@ -21,6 +21,8 @@ mod keyboard;
 mod log;
 mod mandate;
 mod memory;
+mod nettests;
+mod pci;
 mod pit;
 mod process;
 mod qemu;
@@ -110,6 +112,7 @@ pub extern "sysv64" fn kernel_entry(info: *const BootInfo) -> ! {
     scheduler::init();
     apic::init();
     arch::enable_interrupts();
+    pci::init();
     if let Err(e) = mandate::start_watchdog() {
         klog!(
             Error,
@@ -131,7 +134,15 @@ pub extern "sysv64" fn kernel_entry(info: *const BootInfo) -> ! {
         info.framebuffer.height
     );
 
-    let ok = tests::run_all(info, &[TESTS, usertests::TESTS, consoletests::TESTS]);
+    let ok = tests::run_all(
+        info,
+        &[
+            TESTS,
+            usertests::TESTS,
+            consoletests::TESTS,
+            nettests::TESTS,
+        ],
+    );
     finish(ok)
 }
 
@@ -216,32 +227,15 @@ static TESTS: &[Test] = &[
         id: "MEM-01",
         name: "10 000 de cadre alocate și eliberate, distincte, fără scurgeri",
         run: |_| {
-            let (free0, _) = memory::frame_stats();
-            let mut frames = alloc::vec::Vec::with_capacity(10_000);
-            while frames.len() < 10_000 {
-                match memory::alloc_frame() {
-                    Some(f) => frames.push(f),
-                    None => break,
-                }
+            // Fără preempțiune pe durata măsurătorii: alte task-uri (ex. serviciul
+            // `retea`) nu alocă cadre între cele două citiri ale contorului global.
+            let irq = arch::interrupts_enabled();
+            arch::disable_interrupts();
+            let r = mem01();
+            if irq {
+                arch::enable_interrupts();
             }
-            let enough = frames.len() == 10_000;
-            let mut sorted = frames.clone();
-            sorted.sort_unstable();
-            sorted.dedup();
-            let distinct = sorted.len() == frames.len();
-            for f in frames {
-                memory::free_frame(f).map_err(|_| "eliberare respinsă")?;
-            }
-            if !enough {
-                return Err("nu s-au putut aloca 10 000 de cadre");
-            }
-            if !distinct {
-                return Err("același cadru a fost alocat de două ori");
-            }
-            if memory::frame_stats().0 != free0 {
-                return Err("scurgere de cadre");
-            }
-            Ok(())
+            r
         },
     },
     Test {
@@ -679,4 +673,34 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
     qemu::exit(false);
     #[cfg(not(feature = "qemu-exit"))]
     arch::halt_forever()
+}
+
+/// Corpul testului MEM-01 (rulat fără întreruperi).
+fn mem01() -> Result<(), &'static str> {
+    let (free0, _) = memory::frame_stats();
+    let mut frames = alloc::vec::Vec::with_capacity(10_000);
+    while frames.len() < 10_000 {
+        match memory::alloc_frame() {
+            Some(f) => frames.push(f),
+            None => break,
+        }
+    }
+    let enough = frames.len() == 10_000;
+    let mut sorted = frames.clone();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let distinct = sorted.len() == frames.len();
+    for f in frames {
+        memory::free_frame(f).map_err(|_| "eliberare respinsă")?;
+    }
+    if !enough {
+        return Err("nu s-au putut aloca 10 000 de cadre");
+    }
+    if !distinct {
+        return Err("același cadru a fost alocat de două ori");
+    }
+    if memory::frame_stats().0 != free0 {
+        return Err("scurgere de cadre");
+    }
+    Ok(())
 }

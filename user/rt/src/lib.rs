@@ -11,6 +11,7 @@ pub mod service;
 
 use core::arch::asm;
 use core::fmt;
+pub mod heap;
 pub use djenner_abi as abi;
 use djenner_abi::error::ErrorCode;
 use djenner_abi::ipc::{HEADER_SIZE, MAX_CAPS, MESSAGE_MAX, MessageFlags, MessageHeader};
@@ -221,6 +222,77 @@ pub fn recv(h: Handle, buf: &mut [u8; MESSAGE_MAX]) -> SysResult<Received> {
         header: MessageHeader::decode(buf)?,
         caps,
     })
+}
+
+/// Primește un mesaj, așteptând cel mult `timeout_ns`: `Ok(None)` la expirare.
+pub fn recv_timeout(
+    h: Handle,
+    buf: &mut [u8; MESSAGE_MAX],
+    timeout_ns: u64,
+) -> SysResult<Option<Received>> {
+    let mut caps = [0 as Handle; MAX_CAPS];
+    match sys(
+        Syscall::ChannelRecv,
+        [
+            u64::from(h),
+            buf.as_mut_ptr() as u64,
+            buf.len() as u64,
+            caps.as_mut_ptr() as u64,
+            djenner_abi::ipc::recv_flags::TIMEOUT,
+            timeout_ns,
+        ],
+    ) {
+        Ok(_) => Ok(Some(Received {
+            header: MessageHeader::decode(buf)?,
+            caps,
+        })),
+        Err(ErrorCode::Timeout) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Descrierea dispozitivului PCI al capabilității `Device` (ADR-0010).
+pub fn device_info(dev: Handle) -> SysResult<djenner_abi::device::DeviceInfo> {
+    let mut b = [0u8; djenner_abi::device::DeviceInfo::ENCODED_SIZE];
+    sys(
+        Syscall::DeviceInfo,
+        [
+            u64::from(dev),
+            b.as_mut_ptr() as u64,
+            b.len() as u64,
+            0,
+            0,
+            0,
+        ],
+    )?;
+    djenner_abi::device::DeviceInfo::decode(&b)
+}
+
+/// Citește 1, 2 sau 4 octeți din spațiul de configurare PCI.
+pub fn device_config_read(dev: Handle, offset: u16, len: u8) -> SysResult<u32> {
+    sys(
+        Syscall::DeviceConfigRead,
+        [u64::from(dev), u64::from(offset), u64::from(len), 0, 0, 0],
+    )
+    .map(|v| v as u32)
+}
+
+/// Mapează `len` octeți din BAR-ul `bar`, de la `offset` (multiplu de 4096).
+pub fn device_map(dev: Handle, bar: u8, offset: u64, len: u64) -> SysResult<u64> {
+    sys(
+        Syscall::DeviceMap,
+        [u64::from(dev), u64::from(bar), offset, len, 0, 0],
+    )
+}
+
+/// O pagină pentru DMA: `(adresă virtuală, adresă fizică)`.
+pub fn dma_alloc(dev: Handle) -> SysResult<(u64, u64)> {
+    let mut phys = 0u64;
+    let virt = sys(
+        Syscall::DmaAlloc,
+        [u64::from(dev), &raw mut phys as u64, 0, 0, 0, 0],
+    )?;
+    Ok((virt, phys))
 }
 
 /// Primește un mesaj fără să aștepte: `Ok(None)` dacă nu există niciunul.

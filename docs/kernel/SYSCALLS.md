@@ -52,6 +52,14 @@ Numele din cerința v0.2 sunt adaptate la convențiile existente (ABI-ul v0.1 nu
 | `0x51` | `SystemInfo` | — | `sysinfo, buf_ptr, buf_len` | 72 | capabilitate `Service`/`SYSTEM_INFO` |
 | `0x60` | `MandateQuery` | — | `buf_ptr, buf_len` | 56 | `NotFound` fără mandat; doar citire: **nu există syscall care modifică un mandat** |
 
+| `0x80` | `DeviceInfo` | — (v0.3) | `dev, buf_ptr, buf_len` | 136 | `MANAGE` pe o capabilitate `Device` (ADR-0010); `djenner_abi::device::DeviceInfo` |
+| `0x81` | `DeviceConfigRead` | — (v0.3) | `dev, offset, len` | valoarea | `len` ∈ {1,2,4}, aliniat, `offset` ≤ 0xFF; doar citire |
+| `0x82` | `DeviceMap` | — (v0.3) | `dev, bar, offset, len` | adresa virtuală | BAR de memorie, `offset` multiplu de 4096, în limitele BAR-ului; pagini necacheate, marcate „dispozitiv” |
+| `0x83` | `DmaAlloc` | — (v0.3) | `dev, phys_ptr` | adresa virtuală | o pagină din cota procesului; adresa fizică scrisă la `phys_ptr`; DMA-ul se oprește la terminarea procesului |
+
+`ChannelRecv` (v0.3): `recv_flags::TIMEOUT` = 2, cu termenul în ns în al 6-lea argument → `Timeout`.
+Mesajele `label::IRQ` (expeditor 0) sunt trimise de kernel serviciului-driver la fiecare întrerupere.
+
 `ProcessCreate` sub mandat cere în plus permisiunea de delegare a mandatului și refuză
 programele interne (servicii, programe de test).
 

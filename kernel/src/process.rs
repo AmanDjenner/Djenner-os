@@ -50,6 +50,8 @@ struct Process {
     /// Procesul care l-a creat prin `ProcessCreate` (`None` = kernelul / consola).
     parent: Option<TaskId>,
     started_ns: u64,
+    /// Dispozitivele PCI folosite (adrese): DMA-ul lor se oprește la terminare.
+    devices: Vec<u32>,
 }
 
 /// Cine poate porni un program din consola de administrare (`porneste`).
@@ -206,6 +208,7 @@ pub fn spawn(name: &str, caps: Vec<Cap>, mandate_id: Option<u64>) -> Result<Task
             saw_ring3: false,
             parent: None,
             started_ns: crate::time::uptime_ns(),
+            devices: Vec::new(),
         },
     );
     if let Some(m) = mandate_id {
@@ -282,6 +285,10 @@ pub fn terminate(id: TaskId, status: Status) {
         p.status = status.clone();
         let pages = p.anon.len();
         p.anon.clear();
+        // Dispozitivul nu mai are voie să scrie prin DMA în paginile care se eliberează.
+        for d in p.devices.drain(..) {
+            crate::pci::disable_bus_master(d);
+        }
         (p.pml4, pages, p.mandate)
     };
     // Memoria procesului se întoarce în limita mandatului.
@@ -375,6 +382,38 @@ pub fn map_anon(id: TaskId, hint: u64, len: u64, writable: bool) -> Result<u64, 
         p.heap_next = end + PAGE_SIZE; // o pagină de gardă între regiuni
     }
     Ok(start)
+}
+
+/// Mapează registrele unui dispozitiv (`pages` pagini de la `phys`) în procesul `id`.
+/// Paginile nu intră în cotă și nu se eliberează în PMM.
+pub fn map_device(id: TaskId, device: u32, phys: u64, pages: u64) -> Result<u64, ErrorCode> {
+    let mut procs = PROCS.lock();
+    let p = procs.get_mut(&id).ok_or(ErrorCode::NotFound)?;
+    let start = p.heap_next;
+    let end = start + pages * PAGE_SIZE;
+    if end > USER_STACK_TOP - (USER_STACK_PAGES + 1) * PAGE_SIZE {
+        return Err(ErrorCode::NoMemory);
+    }
+    for i in 0..pages {
+        memory::map_user_device(p.pml4, start + i * PAGE_SIZE, phys + i * PAGE_SIZE)?;
+    }
+    p.heap_next = end + PAGE_SIZE;
+    if !p.devices.contains(&device) {
+        p.devices.push(device);
+    }
+    Ok(start)
+}
+
+/// O pagină anonimă pentru DMA: `(adresă virtuală, adresă fizică)`. Intră în cota procesului.
+pub fn dma_page(id: TaskId, device: u32) -> Result<(u64, u64), ErrorCode> {
+    let va = map_anon(id, 0, PAGE_SIZE, true)?;
+    let mut procs = PROCS.lock();
+    let p = procs.get_mut(&id).ok_or(ErrorCode::NotFound)?;
+    let phys = memory::user_page(p.pml4, va).ok_or(ErrorCode::NotFound)? & 0x000F_FFFF_FFFF_F000;
+    if !p.devices.contains(&device) {
+        p.devices.push(device);
+    }
+    Ok((va, phys))
 }
 
 /// Eliberează pagini mapate cu [`map_anon`]. Toate paginile trebuie să fie anonime.

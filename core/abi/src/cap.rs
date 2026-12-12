@@ -113,6 +113,8 @@ pub enum ObjectKind {
     Service = 6,
     /// Jurnalul de audit (doar adăugare).
     AuditLog = 7,
+    /// Dispozitiv PCI dat unui driver din spațiul utilizator (ADR-0010).
+    Device = 8,
 }
 
 impl ObjectKind {
@@ -126,6 +128,7 @@ impl ObjectKind {
             5 => Self::Task,
             6 => Self::Service,
             7 => Self::AuditLog,
+            8 => Self::Device,
             _ => return None,
         })
     }
@@ -182,10 +185,10 @@ mod tests {
 
     #[test]
     fn object_kind_round_trip() {
-        for v in 1..=7 {
+        for v in 1..=8 {
             assert_eq!(ObjectKind::from_raw(v).map(|k| k as u32), Some(v));
         }
         assert_eq!(ObjectKind::from_raw(0), None);
-        assert_eq!(ObjectKind::from_raw(8), None);
+        assert_eq!(ObjectKind::from_raw(9), None);
     }
 }

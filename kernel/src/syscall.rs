@@ -104,6 +104,12 @@ pub fn init() -> (bool, bool) {
     (smep, smap)
 }
 
+/// Adresa PCI din capabilitatea `Device` a handle-ului `v` (cere `MANAGE`).
+fn device_arg(v: u64) -> Result<u32, ErrorCode> {
+    let c = cap::check(handle_arg(v)?, ObjectKind::Device, Rights::MANAGE)?;
+    u32::try_from(c.object).map_err(|_| ErrorCode::InvalidHandle)
+}
+
 fn handle_arg(v: u64) -> Result<Handle, ErrorCode> {
     u32::try_from(v)
         .ok()
@@ -313,10 +319,16 @@ fn handle(pid: TaskId, call: Syscall, a: [u64; 6]) -> Result<u64, ErrorCode> {
             check_writable(pml4, a[1], a[2].min(MESSAGE_MAX as u64))?;
             check_writable(pml4, a[3], cap_len)?;
             let mut buf = [0u8; MESSAGE_MAX];
-            let block = a[4] & recv_flags::NONBLOCK == 0;
+            let wait = if a[4] & recv_flags::NONBLOCK != 0 {
+                ipc::Wait::No
+            } else if a[4] & recv_flags::TIMEOUT != 0 {
+                ipc::Wait::Until(crate::time::uptime_ns().saturating_add(a[5]))
+            } else {
+                ipc::Wait::Forever
+            };
             let limit = (a[2] as usize).min(MESSAGE_MAX) - HEADER_SIZE;
             let (header, caps) =
-                ipc::recv_caps(h, &mut buf[HEADER_SIZE..HEADER_SIZE + limit], block)?;
+                ipc::recv_caps(h, &mut buf[HEADER_SIZE..HEADER_SIZE + limit], wait)?;
             buf[..HEADER_SIZE].copy_from_slice(&header.encode()?);
             let total = HEADER_SIZE + header.payload_len as usize;
             memory::copy_to_user(pml4, a[1], &buf[..total])?;
@@ -487,6 +499,51 @@ fn handle(pid: TaskId, call: Syscall, a: [u64; 6]) -> Result<u64, ErrorCode> {
             }
             memory::copy_to_user(pml4, a[1], &stats)?;
             Ok(stats.len() as u64)
+        }
+        Syscall::DeviceInfo => {
+            let addr = device_arg(a[0])?;
+            let info = crate::pci::by_address(addr).ok_or(ErrorCode::NotFound)?;
+            let bytes = info.encode();
+            if (a[2] as usize) < bytes.len() {
+                return Err(ErrorCode::InvalidArgument);
+            }
+            memory::copy_to_user(pml4, a[1], &bytes)?;
+            Ok(bytes.len() as u64)
+        }
+        Syscall::DeviceConfigRead => {
+            let addr = device_arg(a[0])?;
+            let off = u16::try_from(a[1]).map_err(|_| ErrorCode::InvalidArgument)?;
+            let len = u8::try_from(a[2]).map_err(|_| ErrorCode::InvalidArgument)?;
+            crate::pci::read(addr, off, len).map(u64::from)
+        }
+        Syscall::DeviceMap => {
+            let addr = device_arg(a[0])?;
+            let info = crate::pci::by_address(addr).ok_or(ErrorCode::NotFound)?;
+            let bar = info
+                .bars
+                .get(a[1] as usize)
+                .copied()
+                .ok_or(ErrorCode::InvalidArgument)?;
+            let (off, len) = (a[2], a[3]);
+            let end = off.checked_add(len).ok_or(ErrorCode::InvalidArgument)?;
+            if bar.base == 0
+                || bar.flags & djenner_abi::device::Bar::IO != 0
+                || len == 0
+                || !off.is_multiple_of(4096)
+                || end > bar.size.max(4096)
+            {
+                return Err(ErrorCode::InvalidArgument);
+            }
+            crate::pci::enable_bus_master(addr);
+            process::map_device(pid, addr, bar.base + off, len.div_ceil(4096))
+        }
+        Syscall::DmaAlloc => {
+            let addr = device_arg(a[0])?;
+            let (virt, phys) = process::dma_page(pid, addr)?;
+            if a[1] != 0 {
+                memory::copy_to_user(pml4, a[1], &phys.to_le_bytes())?;
+            }
+            Ok(virt)
         }
         Syscall::MandateQuery => {
             let m = process::mandate_of(pid).ok_or(ErrorCode::NotFound)?;

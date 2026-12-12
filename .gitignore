@@ -6,3 +6,6 @@ node_modules/
 *.log
 .vscode/
 .idea/
+
+# Modele de limbaj descărcate local (mari; nu intră în git)
+models/

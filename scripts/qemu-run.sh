@@ -59,6 +59,8 @@ ARGS=(
   -device isa-debug-exit,iobase=0xf4,iosize=0x04
   -no-reboot
 )
+source "$ROOT/scripts/qemu-net.sh"
+ARGS+=("${NET_ARGS[@]}")
 if [[ -n "$OVMF_VARS_SRC" ]]; then
   cp "$OVMF_VARS_SRC" "$TARGET_DIR/ovmf-vars.fd"
   ARGS+=(-drive "if=pflash,format=raw,file=$TARGET_DIR/ovmf-vars.fd")

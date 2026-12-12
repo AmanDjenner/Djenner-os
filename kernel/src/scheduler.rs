@@ -389,6 +389,14 @@ pub fn prepare_block() {
     s.tasks[c].state = State::Blocked;
 }
 
+/// Ca [`prepare_block`], dar timerul trezește task-ul cel târziu la `deadline`.
+pub fn prepare_block_until(deadline: u64) {
+    let mut s = SCHED.lock();
+    let c = s.current;
+    s.tasks[c].wake_at = deadline;
+    s.tasks[c].state = State::Blocked;
+}
+
 /// Adoarme task-ul curent până la `deadline` (ns de la pornire), fără să ocupe
 /// procesorul: este blocat și trezit de timer (precizie: un tick, 10 ms).
 /// Poate reveni mai devreme dacă task-ul e trezit cu [`wake`]; apelantul își

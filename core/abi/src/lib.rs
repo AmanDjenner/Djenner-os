@@ -21,10 +21,12 @@ extern crate std;
 
 pub mod boot;
 pub mod cap;
+pub mod device;
 pub mod error;
 pub mod ipc;
 pub mod log;
 pub mod mandate;
+pub mod net;
 pub mod syscall;
 pub mod sysinfo;
 
