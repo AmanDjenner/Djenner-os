@@ -76,6 +76,7 @@ fn disable_pic() {
 fn on_timer(_: &mut InterruptFrame) {
     TICKS.fetch_add(1, Ordering::Relaxed);
     eoi();
+    crate::scheduler::on_tick();
 }
 
 fn on_spurious(_: &mut InterruptFrame) {

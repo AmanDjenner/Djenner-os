@@ -193,7 +193,12 @@ fn read_cr2() -> u64 {
 }
 
 #[unsafe(no_mangle)]
-extern "sysv64" fn interrupt_dispatch(frame: &mut InterruptFrame) {
+extern "sysv64" fn interrupt_dispatch(frame: &mut InterruptFrame) -> u64 {
+    handle(frame);
+    crate::scheduler::schedule(frame as *mut InterruptFrame as u64)
+}
+
+fn handle(frame: &mut InterruptFrame) {
     match frame.vector {
         3 => {
             BREAKPOINTS.fetch_add(1, Ordering::Relaxed);

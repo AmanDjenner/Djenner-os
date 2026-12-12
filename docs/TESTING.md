@@ -36,7 +36,7 @@
 | MEM-02 | mm | Map/unmap + scriere/citire prin noua mapare, #PF după demapare | T3 | **trece** |
 | MEM-03 | mm | `Box`/`Vec`/`String` pe heap-ul kernelului, fără scurgeri | T3 | **trece** |
 | INT-01 | int | Timerul APIC la 100 Hz: 45–55 tick-uri în 500 ms (măsurate cu TSC) | T3 | **trece** |
-| SCH-01 | sched | 3 task-uri progresează sub preempție | T3 | definit |
+| SCH-01 | sched | 3 task-uri fără cedare progresează în fiecare din 3 ferestre de 100 ms; se termină curat | T3 | **trece** |
 | IPC-01 | ipc | 10 000 de mesaje ping-pong | T3 | definit |
 | IPC-02 | ipc + cap | Trimitere fără `SEND` → `PermissionDenied` | T3 | definit |
 | SVC-01 | servicii | `log`/`monitor` răspund la `PING` | T3 | definit |

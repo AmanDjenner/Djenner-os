@@ -101,7 +101,9 @@ fn generate_isr_stubs() {
     ] {
         writeln!(s, "    push {r}").unwrap();
     }
-    s.push_str("    cld\n    mov rdi, rsp\n    call interrupt_dispatch\n");
+    // `interrupt_dispatch` întoarce cadrul la care se revine: același sau al
+    // altui task (comutare de context).
+    s.push_str("    cld\n    mov rdi, rsp\n    call interrupt_dispatch\n    mov rsp, rax\n");
     for r in [
         "r15", "r14", "r13", "r12", "r11", "r10", "r9", "r8", "rbp", "rdi", "rsi", "rdx", "rcx",
         "rbx", "rax",

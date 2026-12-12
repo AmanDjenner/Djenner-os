@@ -21,7 +21,7 @@ Fiecare etapă se încheie doar când testele ei trec. Bifele se pun numai după
 | M3 | CPU init (GDT, TSS, IDT) | Test: `int3` provocat → handler → revenire; `#DF` pe stivă IST nu produce triple fault | gata — GDT/TSS cu 3 stive IST, IDT cu 256 de vectori (stub-uri generate), teste CPU-01/02/03; depășirea reală a stivei (CPU-02b) verificată după M4 |
 | M4 | Memory Manager | Teste: alocare/eliberare a 10 000 de cadre fără scurgeri; maparea și demaparea unei pagini; heap `Vec`/`Box` funcțional | gata — PMM bitmap, VMM map/unmap/translate, heap 8 MiB (`core/mm`, 9 teste pe host); MEM-01/02/03 trec în QEMU |
 | M5 | Întreruperi hardware | Timer APIC: ≥ 100 tick-uri numărate în 1 s ±10 % | gata — APIC local (MMIO necache-uit), PIC 8259 mascat, timer calibrat cu PIT; INT-01: 51 tick-uri în 500 ms |
-| M6 | Scheduler | 3 task-uri preemptate round-robin; fiecare progresează | planificat |
+| M6 | Scheduler | 3 task-uri preemptate round-robin; fiecare progresează | gata — fire ale kernelului cu stive proprii, comutare la ieșirea din întrerupere, cedare voluntară (`int 0x81`); SCH-01 trece |
 | M7 | IPC + capabilități | Ping-pong între 2 task-uri pe canal, 10 000 de mesaje; trimiterea fără `SEND` → `PermissionDenied` | planificat |
 | M8 | Servicii de bază | Serviciile `log` și `monitor` răspund la `PING`/`STATUS` prin IPC | planificat |
 | M9 | Imagine bootabilă | Imagine disc/ISO UEFI care pornește în QEMU și într-o VM Proxmox | planificat |

@@ -18,6 +18,7 @@ mod log;
 mod memory;
 mod pit;
 mod qemu;
+mod scheduler;
 mod serial;
 mod sync;
 mod tests;
@@ -88,6 +89,7 @@ pub extern "sysv64" fn kernel_entry(info: *const BootInfo) -> ! {
         free_regions
     );
     memory::init(info, map);
+    scheduler::init();
     apic::init();
     arch::enable_interrupts();
     klog!(
@@ -307,6 +309,68 @@ static TESTS: &[Test] = &[
                 Ok(())
             } else {
                 Err("frecvența timerului e în afara toleranței")
+            }
+        },
+    },
+    Test {
+        id: "SCH-01",
+        name: "3 task-uri fără cedare voluntară progresează sub preempție",
+        run: |_| {
+            use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+            static COUNTERS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+            static STOP: AtomicBool = AtomicBool::new(false);
+            fn work(i: usize) {
+                while !STOP.load(Ordering::Relaxed) {
+                    COUNTERS[i].fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            let entries: [fn(); 3] = [|| work(0), || work(1), || work(2)];
+            let names = ["lucru-0", "lucru-1", "lucru-2"];
+            let switches0 = scheduler::switches();
+            let mut ids = [0; 3];
+            for i in 0..3 {
+                ids[i] = scheduler::spawn(names[i], entries[i]).map_err(|_| "spawn a eșuat")?;
+            }
+            // Trei ferestre de 100 ms: în fiecare, fiecare task trebuie să avanseze.
+            for _ in 0..3 {
+                let before: [u64; 3] =
+                    core::array::from_fn(|i| COUNTERS[i].load(Ordering::Relaxed));
+                let start = time::uptime_ns();
+                while time::uptime_ns() - start < 100_000_000 {
+                    arch::halt();
+                }
+                for i in 0..3 {
+                    if COUNTERS[i].load(Ordering::Relaxed) == before[i] {
+                        STOP.store(true, Ordering::Relaxed);
+                        return Err("un task nu a primit procesor într-o fereastră de 100 ms");
+                    }
+                }
+            }
+            STOP.store(true, Ordering::Relaxed);
+            let deadline = time::uptime_ns() + 500_000_000;
+            while ids
+                .iter()
+                .any(|&id| scheduler::state(id).is_some_and(|s| s != scheduler::State::Dead))
+            {
+                if time::uptime_ns() > deadline {
+                    return Err("task-urile nu s-au terminat");
+                }
+                scheduler::yield_now();
+            }
+            let sw = scheduler::switches() - switches0;
+            klog!(
+                Info,
+                Scheduler,
+                "SCH-01: {} comutări de context; contoare {} / {} / {}",
+                sw,
+                COUNTERS[0].load(Ordering::Relaxed),
+                COUNTERS[1].load(Ordering::Relaxed),
+                COUNTERS[2].load(Ordering::Relaxed)
+            );
+            if sw < 20 {
+                Err("prea puține comutări de context")
+            } else {
+                Ok(())
             }
         },
     },
