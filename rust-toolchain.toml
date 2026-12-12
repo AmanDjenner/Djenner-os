@@ -1,0 +1,7 @@
+[toolchain]
+# Doar Rust stable: x86_64-unknown-none și x86_64-unknown-uefi sunt targeturi
+# tier 2 cu `core`/`alloc` precompilate, iar `naked_functions` și `asm!` sunt
+# stabile. Nu avem nevoie de nightly. Vezi docs/adr/0001.
+channel = "stable"
+components = ["rustfmt", "clippy"]
+targets = ["x86_64-unknown-none", "x86_64-unknown-uefi"]

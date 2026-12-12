@@ -1,0 +1,65 @@
+# DJENNER OS — Roadmap
+
+Fiecare etapă se încheie doar când testele ei trec. Bifele se pun numai după verificare.
+
+## Etapa 0 — Fundația (în curs)
+
+- [x] Structura repository-ului
+- [x] `ARCHITECTURE.md`, `ROADMAP.md`, ADR-uri, `docs/INTERFACES.md`, `docs/TESTING.md`
+- [x] Interfețele binare în `core/abi`: 24 de teste pe host, compilare pentru `none` și `uefi`
+- [x] Specificația DACP (`ai/protocol/DACP.md`)
+- [x] Imaginea Docker de dezvoltare construită; `check` trece în container (QEMU 7.2, OVMF, rustc 1.100.1, clang 14, Python 3.11)
+- [x] QEMU + OVMF verificate în container: firmware-ul UEFI pornește până la `UEFI Interactive Shell v2.2`
+- [ ] CI GitHub verificat *(repository-ul nu are încă remote)*
+
+## v0.1 — Kernelul pornește în QEMU
+
+| # | Milestone | Criteriu de acceptare (test) |
+|---|---|---|
+| M1 | `djenner-boot` (UEFI) | QEMU+OVMF afișează pe serial `boot: BootInfo predat`; `BootInfo::validate()` trece în kernel |
+| M2 | Kernel minimal + log serial | Linie `INFO boot: DJENNER OS v0.1` pe serial; QEMU iese cu codul de succes |
+| M3 | CPU init (GDT, TSS, IDT) | Test: `int3` provocat → handler → revenire; `#DF` pe stivă IST nu produce triple fault |
+| M4 | Memory Manager | Teste: alocare/eliberare a 10 000 de cadre fără scurgeri; maparea și demaparea unei pagini; heap `Vec`/`Box` funcțional |
+| M5 | Întreruperi hardware | Timer APIC: ≥ 100 tick-uri numărate în 1 s ±10 % |
+| M6 | Scheduler | 3 task-uri preemptate round-robin; fiecare progresează |
+| M7 | IPC + capabilități | Ping-pong între 2 task-uri pe canal, 10 000 de mesaje; trimiterea fără `SEND` → `PermissionDenied` |
+| M8 | Servicii de bază | Serviciile `log` și `monitor` răspund la `PING`/`STATUS` prin IPC |
+| M9 | Imagine bootabilă | Imagine disc/ISO UEFI care pornește în QEMU și într-o VM Proxmox |
+
+## Pista paralelă L — laboratorul AI pe host (Docker)
+Docker nu rulează kernelul DJENNER. Laboratorul servește la prototiparea părții AI până când
+kernelul o poate găzdui nativ. Fiecare componentă se adaugă doar când are cod care o folosește:
+
+| # | Ce | Tehnologie propusă |
+|---|---|---|
+| L1 | Inferență locală pe CPU | llama.cpp (server) |
+| L2 | Orchestrator + agenți prototip + DACP | Python |
+| L3 | Plan de Control: propuneri, aprobare, audit cu explicații în română | Python + PostgreSQL |
+| L4 | Memorie semantică a agenților | pgvector |
+| L5 | Dashboard | Next.js |
+| L6 | Monitorizare | Prometheus + Grafana |
+
+## Benchmark-uri (din v0.4)
+Aceeași sarcină AI pe Windows, Linux și DJENNER OS, pe același hardware: timp de pornire, RAM
+consumat, utilizare CPU, tokens/s, latență și timpul de încărcare a modelului. Rezultatele se
+publică în `docs/benchmarks/` doar după măsurare.
+
+## v0.2 — User space
+Ring 3, `syscall`/`sysret`, încărcător ELF pentru programe, servicii mutate în user space,
+consolă de administrare în română.
+
+## v0.3 — Stocare și rețea
+Driver virtio-blk + sistem de fișiere simplu; virtio-net + stivă TCP/IP minimală; drivere în
+user space. PostgreSQL pe host pentru metadatele Planului de Control.
+
+## v0.4 — AI Runtime nativ
+Backend CPU (SIMD) care rulează un model mic cuantizat în DJENNER OS; HAL cu detectarea
+acceleratoarelor; primul backend GPU opțional.
+
+## v0.5 — Agenți și Plan de Control
+Agent Manager, Planning Engine, Memory Engine; DACP nativ; politici, aprobare și audit
+persistent; API și dashboard Next.js.
+
+## v1.0 — Hardware real
+Pornire pe x86-64 fizic (după validarea completă în QEMU și **doar cu aprobare**), SMP,
+stabilitate și actualizări. Ulterior: cloud AI distribuit.

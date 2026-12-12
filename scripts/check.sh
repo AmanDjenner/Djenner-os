@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Verificările T1 + T2 + T4 (docs/TESTING.md). Rulează în Docker, CI sau Git Bash.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+echo "== format =="
+cargo fmt --all -- --check
+echo "== clippy =="
+cargo clippy --workspace --all-targets -- -D warnings
+echo "== teste pe host =="
+cargo test --workspace
+echo "== build cross (no_std) =="
+cargo build -p djenner-abi --target x86_64-unknown-none
+cargo build -p djenner-abi --target x86_64-unknown-uefi
+echo "REZULTAT: toate verificările au trecut"

@@ -1,0 +1,39 @@
+# Strategia de testare
+
+| Nivel | Unde rulează | Comandă | Ce acoperă |
+|---|---|---|---|
+| T1 — unitare pe host | Windows / Docker / CI | `cargo test --workspace` | Logică pură: `core/abi`, alocatoare, parsere |
+| T2 — compilare cross | Windows / Docker / CI | `cargo build -p djenner-abi --target x86_64-unknown-none` | Codul comun nu depinde de `std` |
+| T3 — integrare în QEMU | Docker (QEMU + OVMF) | `scripts/qemu-run.sh --test` | Boot, CPU, memorie, întreruperi, scheduler, IPC |
+| T4 — calitate | toate | `cargo fmt --check`, `cargo clippy -D warnings` | Stil, avertismente |
+
+`scripts/check.ps1` și `scripts/check.sh` rulează T1, T2 și T4.
+
+## Testele în QEMU (T3)
+* Kernelul compilat cu feature-ul `qemu-test` rulează testele interne și scrie pe portul de
+  I/O `0xF4` (dispozitivul `isa-debug-exit`): `0x10` = succes, `0x11` = eșec.
+* QEMU iese cu codul `(valoare << 1) | 1`: **33 = succes**, **35 = eșec**. Orice alt cod
+  (inclusiv timeout-ul de 60 s) înseamnă eșec.
+* Ieșirea serială se salvează în `target/qemu-serial.log` pentru diagnostic.
+* Opțiunea `-no-reboot` transformă un triple fault în ieșire, nu în buclă.
+
+## Teste inițiale definite
+
+| ID | Componentă | Test | Nivel | Stare |
+|---|---|---|---|---|
+| ABI-01…24 | `core/abi` | Round-trip-uri, limite, invarianți, layout stabil | T1 | **trec (24/24)** |
+| ABI-NS | `core/abi` | Compilare `x86_64-unknown-none` și `x86_64-unknown-uefi` | T2 | **trece** |
+| ENV-01 | mediu | QEMU + OVMF în container pornesc firmware-ul UEFI | manual | **trece** |
+| BOOT-01 | boot | Kernelul primește un `BootInfo` valid | T3 | definit |
+| CPU-01 | cpu | `int3` → handler → revenire | T3 | definit |
+| CPU-02 | cpu | Depășirea stivei → `#DF` pe IST, mesaj, ieșire 35 controlată | T3 | definit |
+| MEM-01 | mm | 10 000 alocări/eliberări de cadre, contor final egal | T3 | definit |
+| MEM-02 | mm | Map/unmap + scriere/citire prin noua mapare | T3 | definit |
+| MEM-03 | mm | `Box`/`Vec` pe heap-ul kernelului | T3 | definit |
+| INT-01 | int | Timer APIC ~100 Hz ±10 % | T3 | definit |
+| SCH-01 | sched | 3 task-uri progresează sub preempție | T3 | definit |
+| IPC-01 | ipc | 10 000 de mesaje ping-pong | T3 | definit |
+| IPC-02 | ipc + cap | Trimitere fără `SEND` → `PermissionDenied` | T3 | definit |
+| SVC-01 | servicii | `log`/`monitor` răspund la `PING` | T3 | definit |
+
+Testele cu starea „definit” nu există încă în cod. Nu se marchează ca trecute până nu rulează.

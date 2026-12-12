@@ -1,0 +1,31 @@
+//! `djenner-abi` — contractele binare stabile dintre subsistemele DJENNER OS.
+//!
+//! Acest crate definește **interfețele**, nu implementările:
+//!
+//! * [`boot`]    — predarea controlului bootloader → kernel (`BootInfo`, harta memoriei);
+//! * [`syscall`] — numerele apelurilor de sistem și convenția de apel;
+//! * [`ipc`]     — formatul mesajelor dintre servicii;
+//! * [`cap`]     — capabilități și drepturi (baza modelului de securitate);
+//! * [`log`]     — niveluri, subsisteme și formatul liniilor de diagnostic;
+//! * [`error`]   — coduri de eroare comune.
+//!
+//! Reguli: `no_std`, fără `unsafe`, fără dependențe, fără alocare.
+//! Orice modificare incompatibilă crește [`ABI_VERSION`].
+
+#![no_std]
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+#[cfg(test)]
+extern crate std;
+
+pub mod boot;
+pub mod cap;
+pub mod error;
+pub mod ipc;
+pub mod log;
+pub mod syscall;
+
+/// Versiunea ABI. Se incrementează la orice schimbare incompatibilă a
+/// structurilor `#[repr(C)]`, a numerelor de syscall sau a formatului IPC.
+pub const ABI_VERSION: u32 = 1;

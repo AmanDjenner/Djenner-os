@@ -1,0 +1,17 @@
+﻿# Verificările T1 + T2 + T4 (docs/TESTING.md), direct pe Windows.
+# Cargo scrie progresul pe stderr; succesul se judecă doar după $LASTEXITCODE.
+$ErrorActionPreference = 'Continue'
+Set-Location (Join-Path $PSScriptRoot '..')
+
+function Invoke-Step([string]$Title, [scriptblock]$Cmd) {
+    Write-Host "== $Title =="
+    & $Cmd 2>&1 | ForEach-Object { "$_" }
+    if ($LASTEXITCODE -ne 0) { Write-Host "EROARE: pasul '$Title' a eșuat" -ForegroundColor Red; exit 1 }
+}
+
+Invoke-Step 'format'          { cargo fmt --all -- --check }
+Invoke-Step 'clippy'          { cargo clippy --workspace --all-targets -- -D warnings }
+Invoke-Step 'teste pe host'   { cargo test --workspace }
+Invoke-Step 'build none'      { cargo build -p djenner-abi --target x86_64-unknown-none }
+Invoke-Step 'build uefi'      { cargo build -p djenner-abi --target x86_64-unknown-uefi }
+Write-Host 'REZULTAT: toate verificările au trecut' -ForegroundColor Green

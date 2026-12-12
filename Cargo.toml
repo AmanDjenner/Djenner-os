@@ -1,0 +1,20 @@
+# Workspace-ul gazdă (host): crate-uri care se compilează și se testează pe
+# mașina de dezvoltare. Kernelul (target x86_64-unknown-none) și bootloaderul
+# (target x86_64-unknown-uefi) vor avea workspace-uri proprii în kernel/ și
+# boot/, pentru că fiecare are un target fix. Vezi docs/adr/0001.
+
+[workspace]
+resolver = "3"
+members = ["core/abi"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"

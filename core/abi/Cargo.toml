@@ -1,0 +1,11 @@
+[package]
+name = "djenner-abi"
+description = "Contractele binare stabile dintre subsistemele DJENNER OS (boot, syscall, IPC, capabilități, loguri)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Fără dependențe: crate-ul trebuie să compileze în kernel, bootloader și
+# user space, fără alocator.
+[dependencies]
