@@ -85,6 +85,65 @@ fn main() {
     .unwrap();
 
     generate_isr_stubs();
+    build_user_programs();
+}
+
+/// Construiește programele din `user/` (ring 3) și le include în kernel ca
+/// „imagine de boot”: `PROGRAMS = [(nume, octeții ELF), ...]`.
+fn build_user_programs() {
+    let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
+    let user = manifest.join("../user");
+    let out = PathBuf::from(env::var("OUT_DIR").unwrap());
+    let target_dir = out.join("user-target");
+    println!("cargo:rerun-if-changed={}", user.join("rt").display());
+    println!("cargo:rerun-if-changed={}", user.join("programs").display());
+    println!(
+        "cargo:rerun-if-changed={}",
+        user.join("Cargo.toml").display()
+    );
+    println!(
+        "cargo:rerun-if-changed={}",
+        manifest.join("../core/abi/src").display()
+    );
+    let cargo = env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let status = std::process::Command::new(cargo)
+        .current_dir(&user)
+        .args(["build", "--release", "--target-dir"])
+        .arg(&target_dir)
+        // Setările kernelului (code-model=kernel etc.) nu se aplică programelor.
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .env_remove("RUSTFLAGS")
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("CARGO_BUILD_TARGET")
+        .env_remove("RUSTC_WORKSPACE_WRAPPER")
+        .status()
+        .expect("nu pot porni cargo pentru programele utilizator");
+    assert!(status.success(), "programele din user/ nu s-au compilat");
+
+    let mut names: Vec<String> = fs::read_dir(user.join("programs/src/bin"))
+        .unwrap()
+        .filter_map(|e| {
+            let p = e.ok()?.path();
+            (p.extension()? == "rs").then(|| p.file_stem()?.to_str().map(String::from))?
+        })
+        .collect();
+    names.sort();
+    let bin_dir = target_dir.join("x86_64-unknown-none/release");
+    let mut s = String::from(
+        "// Generat de build.rs — nu editați.\npub static PROGRAMS: &[(&str, &[u8])] = &[\n",
+    );
+    for n in &names {
+        let path = bin_dir.join(n);
+        assert!(path.exists(), "lipsește programul {}", path.display());
+        writeln!(
+            s,
+            "    ({n:?}, include_bytes!({:?})),",
+            path.display().to_string()
+        )
+        .unwrap();
+    }
+    s.push_str("];\n");
+    fs::write(out.join("user_programs.rs"), s).unwrap();
 }
 
 /// Generează cele 256 de stub-uri de întrerupere (assembly, sintaxă Intel) și
@@ -93,7 +152,7 @@ fn main() {
 fn generate_isr_stubs() {
     const WITH_ERROR_CODE: [u32; 10] = [8, 10, 11, 12, 13, 14, 17, 21, 29, 30];
     let mut s = String::from(
-        "// Generat de build.rs — nu editați.\n.section .text\n.balign 16\nisr_common:\n",
+        "// Generat de build.rs — nu editați.\n.section .text\n.balign 16\n.global isr_common\nisr_common:\n",
     );
     for r in [
         "rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "r8", "r9", "r10", "r11", "r12", "r13",

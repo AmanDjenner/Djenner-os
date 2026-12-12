@@ -1,0 +1,10 @@
+[package]
+name = "djenner-rt"
+description = "Runtime-ul minimal al programelor DJENNER OS: punct de intrare, apeluri de sistem, IPC."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+djenner-abi = { path = "../../core/abi" }

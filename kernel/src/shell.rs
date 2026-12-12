@@ -5,7 +5,7 @@ use crate::console::{self, CONSOLE, Rgb};
 #[cfg(not(feature = "qemu-exit"))]
 use crate::keyboard::{self, Key};
 use crate::serial::SERIAL;
-use crate::{apic, arch, ipc, memory, scheduler, services, tests, time};
+use crate::{apic, arch, mandate, memory, process, scheduler, services, tests, time};
 #[cfg(not(feature = "qemu-exit"))]
 use alloc::{string::String, vec::Vec};
 use core::fmt::{self, Write};
@@ -51,6 +51,25 @@ const COMMANDS: &[(&str, &str)] = &[
         "verifică serviciile log și monitor (PING) și măsoară răspunsul",
     ),
     ("log <text>", "scrie un mesaj în jurnal, prin serviciul log"),
+    ("procese", "procesele din spațiul utilizator (inelul 3)"),
+    ("programe", "programele din imaginea de boot"),
+    (
+        "mandate",
+        "mandatele agenților: sarcină, stare, procese, acțiuni",
+    ),
+    (
+        "pauza <n>",
+        "OPRIRE DE URGENȚĂ: suspendă procesele mandatului n",
+    ),
+    ("reia <n>", "reia un mandat suspendat"),
+    (
+        "opreste <n>",
+        "OPRIRE DE URGENȚĂ: oprește procesele și retrage drepturile",
+    ),
+    (
+        "rollback <n>",
+        "revenire la starea dinainte (indisponibilă în v0.2)",
+    ),
     ("teste", "rezultatele testelor rulate la pornire"),
     (
         "autonomie",
@@ -168,11 +187,7 @@ pub fn execute(line: &str) -> bool {
         "servicii" => {
             for name in ["log", "monitor"] {
                 let t0 = time::uptime_ns();
-                match services::connect(name).and_then(|h| {
-                    let r = services::call(h, label::PING, &[]);
-                    let _ = ipc::close(h);
-                    r
-                }) {
+                match services::call(name, label::PING, &[]) {
                     Ok((_, text)) => {
                         say!(console::GREEN, "  {name:<8} ");
                         say!(
@@ -204,9 +219,16 @@ pub fn execute(line: &str) -> bool {
             );
         }
         "taskuri" | "task-uri" => {
-            for (id, name, state) in scheduler::list() {
+            for (id, name, state, user, paused) in scheduler::list_full() {
                 say!(console::YELLOW, "  {id:>3} ");
-                say!(console::WHITE, "{name:<10} {}\n", state.label_ro());
+                let ring = if user { "inel 3" } else { "kernel" };
+                let p = if paused { ", suspendat" } else { "" };
+                say!(console::WHITE, "{name:<18} {ring}  {}{p}", state.label_ro());
+                say!(
+                    console::GRAY,
+                    "  ({} tick-uri)\n",
+                    scheduler::ticks_of(id).unwrap_or(0)
+                );
             }
             say!(
                 console::GRAY,
@@ -214,6 +236,53 @@ pub fn execute(line: &str) -> bool {
                 scheduler::switches()
             );
         }
+        "procese" => {
+            for (id, name) in process::running() {
+                say!(console::YELLOW, "  {id:>3} ");
+                say!(
+                    console::WHITE,
+                    "{name:<18} {} KiB alocați",
+                    process::anon_pages(id) * 4
+                );
+                match process::mandate_of(id) {
+                    Some(m) => say!(console::CYAN, "  sub mandatul {m}\n"),
+                    None => say!(console::GRAY, "  fără mandat\n"),
+                }
+            }
+            for (name, pid, ok) in services::list() {
+                let st = if ok { "rulează" } else { "OPRIT" };
+                say!(console::GRAY, "  serviciul {name} → procesul {pid}: {st}\n");
+            }
+        }
+        "programe" => {
+            say!(console::WHITE, "  ");
+            for p in process::program_names() {
+                say!(console::WHITE, "{p} ");
+            }
+            say!(console::WHITE, "\n");
+        }
+        "mandate" => {
+            let all = mandate::list();
+            if all.is_empty() {
+                say!(console::GRAY, "  niciun mandat acordat\n");
+            }
+            for (id, task, st, procs, used, max) in all {
+                say!(console::YELLOW, "  {id:>3} ");
+                say!(
+                    console::WHITE,
+                    "{:<10} {procs} procese, {used}/{max} acțiuni  ",
+                    st.label_ro()
+                );
+                say!(console::GRAY, "„{task}”\n");
+            }
+        }
+        "pauza" | "reia" | "opreste" | "rollback" => match arg.parse::<u64>() {
+            Ok(id) if mandate::state(id).is_some() => emergency(cmd, id),
+            _ => say!(
+                console::YELLOW,
+                "folosire: {cmd} <număr mandat> (vezi comanda mandate)\n"
+            ),
+        },
         "teste" => {
             let results = tests::results();
             let ok = results.iter().filter(|r| r.2).count();
@@ -268,12 +337,41 @@ pub fn execute(line: &str) -> bool {
     true
 }
 
+/// Comenzile de oprire de urgență: rulează în firul kernelului, deci niciun
+/// agent nu le poate bloca sau ocoli.
+fn emergency(cmd: &str, id: u64) {
+    match cmd {
+        "pauza" => match mandate::pause(id) {
+            Ok(n) => say!(
+                console::YELLOW,
+                "  mandatul {id} suspendat: {n} procese înghețate\n"
+            ),
+            Err(e) => say!(console::RED, "  {}\n", e.description_ro()),
+        },
+        "reia" => match mandate::resume(id) {
+            Ok(n) => say!(console::GREEN, "  mandatul {id} reluat: {n} procese\n"),
+            Err(e) => say!(console::RED, "  {}\n", e.description_ro()),
+        },
+        "opreste" => {
+            let (p, c) = mandate::stop(id, "comanda administratorului");
+            say!(
+                console::YELLOW,
+                "  mandatul {id} oprit: {p} procese terminate, {c} capabilități retrase\n"
+            );
+        }
+        _ => {
+            let _ = mandate::rollback(id);
+            say!(
+                console::RED,
+                "  ROLLBACK indisponibil: v0.2 nu are încă instantanee ale stării.\n  \
+                 Nu s-a modificat nimic. Folosiți „opreste {id}” pentru a opri agentul.\n"
+            );
+        }
+    }
+}
+
 fn call_service(name: &str, lbl: u32, payload: &[u8]) {
-    match services::connect(name).and_then(|h| {
-        let r = services::call(h, lbl, payload);
-        let _ = ipc::close(h);
-        r
-    }) {
+    match services::call(name, lbl, payload) {
         Ok((_, text)) => {
             say!(console::GRAY, "  [{name}] ");
             say!(console::WHITE, "{}\n", text.replace("; ", "\n         "));

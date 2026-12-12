@@ -1,0 +1,20 @@
+# Programele din spațiul utilizator al DJENNER OS (ring 3).
+# Workspace propriu: targetul x86_64-unknown-none este fixat în .cargo/config.toml.
+# Kernelul le construiește din build.rs și le include în imaginea de boot.
+[workspace]
+resolver = "3"
+members = ["rt", "programs"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+debug = false

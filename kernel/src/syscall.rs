@@ -1,0 +1,470 @@
+//! Intrarea în kernel prin instrucțiunea `syscall` și dispecerul apelurilor.
+//! ABI: `core/abi/src/syscall.rs`; documentație: docs/kernel/SYSCALLS.md.
+//!
+//! Intrarea construiește pe stiva de kernel a procesului același cadru ca o
+//! întrerupere (`InterruptFrame`, vector [`SYSCALL_VECTOR`]) și continuă prin
+//! stub-ul comun, deci schedulerul poate comuta task-ul și la ieșirea dintr-un
+//! syscall (cedare, blocare în IPC, terminare). Întoarcerea se face cu `iretq`.
+
+use crate::interrupts::InterruptFrame;
+use crate::scheduler::{self, TaskId};
+use crate::{cap, gdt, ipc, mandate, memory, process, services, time};
+use core::arch::{asm, global_asm};
+use core::sync::atomic::{AtomicU64, Ordering};
+use djenner_abi::cap::{Handle, ObjectKind, Rights, service_object, task_object};
+use djenner_abi::error::ErrorCode;
+use djenner_abi::ipc::{HEADER_SIZE, MAX_CAPS, MESSAGE_MAX, MessageHeader};
+use djenner_abi::log::{LogLevel, Subsystem};
+use djenner_abi::mandate::{Action, Domain, Mandate, Risk};
+use djenner_abi::syscall::Syscall;
+
+/// Vectorul (în afara celor 256 reale) cu care marcăm cadrele de syscall.
+pub const SYSCALL_VECTOR: u64 = 0x100;
+
+/// Vârful stivei de kernel a procesului curent (setat de scheduler).
+#[unsafe(no_mangle)]
+static SYSCALL_KERNEL_RSP: AtomicU64 = AtomicU64::new(0);
+/// RSP-ul utilizator, salvat la intrare (un singur CPU, întreruperi oprite).
+#[unsafe(no_mangle)]
+static SYSCALL_USER_RSP: AtomicU64 = AtomicU64::new(0);
+
+global_asm!(
+    ".section .text",
+    ".global syscall_entry",
+    "syscall_entry:",
+    // IF este 0 (SFMASK). Trecem pe stiva de kernel a procesului.
+    "    mov [rip + SYSCALL_USER_RSP], rsp",
+    "    mov rsp, [rip + SYSCALL_KERNEL_RSP]",
+    "    push {user_ss}",
+    "    push qword ptr [rip + SYSCALL_USER_RSP]",
+    "    push r11",
+    "    push {user_cs}",
+    "    push rcx",
+    "    push 0",
+    "    push {vector}",
+    "    jmp isr_common",
+    user_ss = const gdt::USER_DATA as u64,
+    user_cs = const gdt::USER_CODE as u64,
+    vector = const SYSCALL_VECTOR,
+);
+
+unsafe extern "C" {
+    fn syscall_entry();
+}
+
+fn rdmsr(msr: u32) -> u64 {
+    let (lo, hi): (u32, u32);
+    // SAFETY: MSR-urile citite aici există pe orice CPU x86-64.
+    unsafe { asm!("rdmsr", in("ecx") msr, out("eax") lo, out("edx") hi, options(nomem, nostack)) };
+    (u64::from(hi) << 32) | u64::from(lo)
+}
+
+fn wrmsr(msr: u32, v: u64) {
+    // SAFETY: scriem MSR-urile arhitecturale pentru `syscall` (EFER, STAR, LSTAR, SFMASK).
+    unsafe {
+        asm!("wrmsr", in("ecx") msr, in("eax") v as u32, in("edx") (v >> 32) as u32, options(nomem, nostack))
+    };
+}
+
+/// Setează stiva de kernel folosită la următorul syscall.
+pub fn set_kernel_stack(top: u64) {
+    SYSCALL_KERNEL_RSP.store(top, Ordering::Relaxed);
+}
+
+/// Activează `syscall` și protecțiile SMEP/SMAP (dacă procesorul le are).
+pub fn init() -> (bool, bool) {
+    const EFER: u32 = 0xC000_0080;
+    const STAR: u32 = 0xC000_0081;
+    const LSTAR: u32 = 0xC000_0082;
+    const SFMASK: u32 = 0xC000_0084;
+    wrmsr(EFER, rdmsr(EFER) | 1); // SCE
+    // STAR[47:32] = CS kernel (SS = +8); STAR[63:48] = bază pentru sysret (CS = +16, SS = +8).
+    wrmsr(STAR, (u64::from(gdt::KERNEL_CODE) << 32) | (0x10u64 << 48));
+    wrmsr(LSTAR, syscall_entry as *const () as u64);
+    // La intrare: IF, DF, TF, AC = 0.
+    wrmsr(SFMASK, (1 << 9) | (1 << 10) | (1 << 8) | (1 << 18));
+
+    // `__cpuid_count` era `unsafe` în versiunile mai vechi de Rust; rust-version = 1.88.
+    // SAFETY: frunza 7 este verificată de procesor; pe CPU-uri vechi întoarce 0.
+    #[allow(unused_unsafe)]
+    let ebx = unsafe { core::arch::x86_64::__cpuid_count(7, 0) }.ebx;
+    let (smep, smap) = (ebx & (1 << 7) != 0, ebx & (1 << 20) != 0);
+    let mut cr4: u64;
+    // SAFETY: citirea/scrierea CR4 la inițializare; setăm doar biții suportați.
+    unsafe {
+        asm!("mov {}, cr4", out(reg) cr4, options(nomem, nostack, preserves_flags));
+        if smep {
+            cr4 |= 1 << 20;
+        }
+        if smap {
+            cr4 |= 1 << 21;
+        }
+        asm!("mov cr4, {}", in(reg) cr4, options(nostack, preserves_flags));
+    }
+    (smep, smap)
+}
+
+fn handle_arg(v: u64) -> Result<Handle, ErrorCode> {
+    u32::try_from(v)
+        .ok()
+        .and_then(Handle::new)
+        .ok_or(ErrorCode::InvalidHandle)
+}
+
+fn read_user<const N: usize>(pml4: u64, ptr: u64, len: u64) -> Result<([u8; N], usize), ErrorCode> {
+    let len = usize::try_from(len).map_err(|_| ErrorCode::InvalidArgument)?;
+    if len > N {
+        return Err(ErrorCode::InvalidArgument);
+    }
+    let mut buf = [0u8; N];
+    memory::copy_from_user(pml4, ptr, &mut buf[..len])?;
+    Ok((buf, len))
+}
+
+fn read_handles(pml4: u64, ptr: u64, count: u64) -> Result<([Handle; MAX_CAPS], usize), ErrorCode> {
+    let n = usize::try_from(count).map_err(|_| ErrorCode::InvalidArgument)?;
+    if n > MAX_CAPS {
+        return Err(ErrorCode::InvalidArgument);
+    }
+    let mut raw = [0u8; MAX_CAPS * 4];
+    memory::copy_from_user(pml4, ptr, &mut raw[..n * 4])?;
+    let mut out = [Handle::new(1).expect("1 nenul"); MAX_CAPS];
+    for (i, h) in out.iter_mut().enumerate().take(n) {
+        let v = u32::from_le_bytes([raw[i * 4], raw[i * 4 + 1], raw[i * 4 + 2], raw[i * 4 + 3]]);
+        *h = Handle::new(v).ok_or(ErrorCode::InvalidHandle)?;
+    }
+    Ok((out, n))
+}
+
+/// Verifică mandatul procesului pentru o acțiune (dacă procesul are mandat).
+fn check_mandate(pid: TaskId, action: Action, what: &str) -> Result<(), ErrorCode> {
+    match process::mandate_of(pid) {
+        Some(m) => mandate::check(m, pid, action, what),
+        None => Ok(()),
+    }
+}
+
+/// Tratează un syscall: citește `rax` și argumentele din cadru, scrie rezultatul.
+pub fn dispatch(frame: &mut InterruptFrame) {
+    let pid = scheduler::current_id();
+    if frame.cs & 3 == 3 {
+        process::note_ring3(pid);
+    }
+    if let Some(m) = process::mandate_of(pid) {
+        mandate::on_syscall(m);
+    }
+    // Procesul poate fi fost oprit chiar acum (ex. mandat expirat): nu mai executăm nimic.
+    if process::status(pid).is_some_and(|s| s != process::Status::Running) {
+        frame.rax = u64::from(ErrorCode::PermissionDenied.as_raw());
+        return;
+    }
+    let a = [
+        frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8, frame.r9,
+    ];
+    let result = match Syscall::from_number(frame.rax) {
+        Some(call) => handle(pid, call, a),
+        None => Err(ErrorCode::Unsupported),
+    };
+    match result {
+        Ok(v) => {
+            frame.rax = 0;
+            frame.rdx = v;
+        }
+        Err(e) => {
+            frame.rax = u64::from(e.as_raw());
+            frame.rdx = 0;
+        }
+    }
+}
+
+fn handle(pid: TaskId, call: Syscall, a: [u64; 6]) -> Result<u64, ErrorCode> {
+    let pml4 = scheduler::current_cr3();
+    match call {
+        Syscall::Log => {
+            let level = u8::try_from(a[0])
+                .ok()
+                .and_then(LogLevel::from_raw)
+                .ok_or(ErrorCode::InvalidArgument)?;
+            let sub = u8::try_from(a[1])
+                .ok()
+                .and_then(Subsystem::from_raw)
+                .ok_or(ErrorCode::InvalidArgument)?;
+            let (buf, len) = read_user::<512>(pml4, a[2], a[3])?;
+            let text = core::str::from_utf8(&buf[..len]).map_err(|_| ErrorCode::InvalidArgument)?;
+            let name = process::name_of(pid).unwrap_or("?");
+            crate::log::log(level, sub, format_args!("[{name}#{pid}] {text}"));
+            Ok(0)
+        }
+        Syscall::Yield => {
+            scheduler::request_resched();
+            Ok(0)
+        }
+        Syscall::Exit => {
+            process::terminate(pid, process::Status::Exited(a[0] as i64));
+            Ok(0)
+        }
+        Syscall::Sleep => {
+            let deadline = time::uptime_ns().saturating_add(a[0].min(60_000_000_000));
+            while time::uptime_ns() < deadline {
+                // Întreruperile sunt oprite în syscall; le pornim doar cât așteptăm,
+                // ca timerul să poată preda procesorul altor task-uri.
+                crate::arch::enable_interrupts();
+                crate::arch::halt();
+                crate::arch::disable_interrupts();
+            }
+            Ok(0)
+        }
+        Syscall::ClockMonotonic => Ok(time::uptime_ns()),
+        Syscall::MemoryMap => {
+            let rights = u32::try_from(a[2])
+                .ok()
+                .and_then(Rights::from_bits)
+                .ok_or(ErrorCode::InvalidArgument)?;
+            if !rights.contains(Rights::READ) {
+                return Err(ErrorCode::InvalidArgument);
+            }
+            if a[1] == 0 {
+                return Err(ErrorCode::InvalidArgument);
+            }
+            check_mandate(
+                pid,
+                Action {
+                    domain: Domain::Workspace,
+                    risk: Risk::Reversible,
+                },
+                "alocare de memorie",
+            )?;
+            let pages = a[1].div_ceil(4096) as usize;
+            if let Some(m) = process::mandate_of(pid) {
+                mandate::reserve_memory(m, pages)?;
+            }
+            let r = process::map_anon(pid, a[0], a[1], rights.contains(Rights::WRITE));
+            if r.is_err()
+                && let Some(m) = process::mandate_of(pid)
+            {
+                mandate::release_memory(m, pages);
+            }
+            r
+        }
+        Syscall::MemoryUnmap => {
+            process::unmap_anon(pid, a[0], a[1])?;
+            if let Some(m) = process::mandate_of(pid) {
+                mandate::release_memory(m, a[1].div_ceil(4096) as usize);
+            }
+            Ok(0)
+        }
+        Syscall::HandleClose => {
+            let h = handle_arg(a[0])?;
+            let c = cap::get(h)?;
+            if c.kind == ObjectKind::Channel {
+                ipc::close(h)
+            } else {
+                cap::remove(h).map(|_| ())
+            }
+            .map(|_| 0)
+        }
+        Syscall::HandleInspect => {
+            let c = cap::get(handle_arg(a[0])?)?;
+            Ok((u64::from(c.kind as u32) << 32) | u64::from(c.rights.bits()))
+        }
+        Syscall::HandleRestrict => {
+            let h = handle_arg(a[0])?;
+            let mask = u32::try_from(a[1])
+                .ok()
+                .and_then(Rights::from_bits)
+                .ok_or(ErrorCode::InvalidArgument)?;
+            let c = cap::get(h)?;
+            let nh = if c.kind == ObjectKind::Channel {
+                ipc::derive(h, mask)?
+            } else {
+                cap::derive(h, mask)?.1
+            };
+            Ok(u64::from(nh.raw()))
+        }
+        Syscall::HandleRevoke => {
+            let n = cap::revoke(handle_arg(a[0])?)?;
+            Ok(n as u64)
+        }
+        Syscall::ChannelCreate => {
+            let (x, y) = ipc::channel_create();
+            Ok(u64::from(x.raw()) | (u64::from(y.raw()) << 32))
+        }
+        Syscall::ChannelSend => {
+            let h = handle_arg(a[0])?;
+            let (msg, len) = read_user::<MESSAGE_MAX>(pml4, a[1], a[2])?;
+            let header = MessageHeader::decode(&msg[..len])?;
+            if HEADER_SIZE + header.payload_len as usize != len {
+                return Err(ErrorCode::InvalidArgument);
+            }
+            let (caps, ncaps) = read_handles(pml4, a[3], a[4])?;
+            ipc::send_caps(
+                h,
+                header.label,
+                header.flags,
+                &msg[HEADER_SIZE..len],
+                &caps[..ncaps],
+            )
+            .map(|_| 0)
+        }
+        Syscall::ChannelRecv => {
+            let h = handle_arg(a[0])?;
+            if a[2] < HEADER_SIZE as u64 {
+                return Err(ErrorCode::InvalidArgument);
+            }
+            // Validăm destinațiile înainte de a scoate mesajul din coadă.
+            let cap_len = (MAX_CAPS * 4) as u64;
+            check_writable(pml4, a[1], a[2].min(MESSAGE_MAX as u64))?;
+            check_writable(pml4, a[3], cap_len)?;
+            let mut buf = [0u8; MESSAGE_MAX];
+            let cap_room = MAX_CAPS;
+            let limit = (a[2] as usize).min(MESSAGE_MAX) - HEADER_SIZE;
+            let (header, caps) =
+                ipc::recv_caps(h, &mut buf[HEADER_SIZE..HEADER_SIZE + limit], cap_room)?;
+            buf[..HEADER_SIZE].copy_from_slice(&header.encode()?);
+            let total = HEADER_SIZE + header.payload_len as usize;
+            memory::copy_to_user(pml4, a[1], &buf[..total])?;
+            let mut raw = [0u8; MAX_CAPS * 4];
+            for (i, c) in caps.iter().enumerate() {
+                raw[i * 4..i * 4 + 4].copy_from_slice(&c.raw().to_le_bytes());
+            }
+            memory::copy_to_user(pml4, a[3], &raw)?;
+            Ok(total as u64)
+        }
+        Syscall::ChannelCall => {
+            let h = handle_arg(a[0])?;
+            let (msg, len) = read_user::<MESSAGE_MAX>(pml4, a[1], a[2])?;
+            let header = MessageHeader::decode(&msg[..len])?;
+            if HEADER_SIZE + header.payload_len as usize != len || a[4] < HEADER_SIZE as u64 {
+                return Err(ErrorCode::InvalidArgument);
+            }
+            check_writable(pml4, a[3], a[4].min(MESSAGE_MAX as u64))?;
+            let mut buf = [0u8; MESSAGE_MAX];
+            let limit = (a[4] as usize).min(MESSAGE_MAX) - HEADER_SIZE;
+            let reply = ipc::call(
+                h,
+                header.label,
+                &msg[HEADER_SIZE..len],
+                &mut buf[HEADER_SIZE..HEADER_SIZE + limit],
+            )?;
+            buf[..HEADER_SIZE].copy_from_slice(&reply.encode()?);
+            let total = HEADER_SIZE + reply.payload_len as usize;
+            memory::copy_to_user(pml4, a[3], &buf[..total])?;
+            Ok(total as u64)
+        }
+        Syscall::ProcessCreate => {
+            cap::check(handle_arg(a[0])?, ObjectKind::Task, Rights::MANAGE).and_then(|c| {
+                if c.object == task_object::FACTORY {
+                    Ok(c)
+                } else {
+                    Err(ErrorCode::InvalidHandle)
+                }
+            })?;
+            let (name, nlen) = read_user::<32>(pml4, a[1], a[2])?;
+            let name =
+                core::str::from_utf8(&name[..nlen]).map_err(|_| ErrorCode::InvalidArgument)?;
+            let (handles, ncaps) = read_handles(pml4, a[3], a[4])?;
+            let parent_mandate = process::mandate_of(pid);
+            let child_mandate = if a[5] != 0 {
+                let (enc, _) = read_user::<{ Mandate::ENCODED_SIZE }>(
+                    pml4,
+                    a[5],
+                    Mandate::ENCODED_SIZE as u64,
+                )?;
+                let m = Mandate::decode(&enc).map_err(|_| ErrorCode::InvalidArgument)?;
+                Some(mandate::delegate(parent_mandate, pid, m)?)
+            } else {
+                if let Some(m) = parent_mandate {
+                    mandate::check(
+                        m,
+                        pid,
+                        Action {
+                            domain: Domain::Agents,
+                            risk: Risk::Reversible,
+                        },
+                        "pornirea unui proces",
+                    )?;
+                    mandate::reserve_process(m)?;
+                }
+                parent_mandate
+            };
+            // Capabilitățile se mută doar după ce toate au fost verificate (GRANT).
+            for h in &handles[..ncaps] {
+                if !cap::get(*h)?.rights.can_transfer() {
+                    return Err(ErrorCode::PermissionDenied);
+                }
+            }
+            let mut moved = alloc::vec::Vec::new();
+            for h in &handles[..ncaps] {
+                moved.push(cap::remove(*h)?);
+            }
+            let child = process::spawn(name, moved, child_mandate)?;
+            let th = cap::insert(cap::Cap::new(
+                ObjectKind::Task,
+                child,
+                Rights::READ | Rights::MANAGE,
+            ));
+            Ok(u64::from(th.raw()))
+        }
+        Syscall::ServiceConnect => {
+            let dir = cap::check(handle_arg(a[0])?, ObjectKind::Service, Rights::READ)?;
+            if dir.object != service_object::DIRECTORY {
+                return Err(ErrorCode::InvalidHandle);
+            }
+            let (name, nlen) = read_user::<32>(pml4, a[1], a[2])?;
+            let name =
+                core::str::from_utf8(&name[..nlen]).map_err(|_| ErrorCode::InvalidArgument)?;
+            let domain = services::domain_of(name).ok_or(ErrorCode::NotFound)?;
+            check_mandate(
+                pid,
+                Action {
+                    domain,
+                    risk: Risk::Read,
+                },
+                "conectarea la un serviciu",
+            )?;
+            services::connect(name).map(|h| u64::from(h.raw()))
+        }
+        Syscall::SystemInfo => {
+            let c = cap::check(handle_arg(a[0])?, ObjectKind::Service, Rights::READ)?;
+            if c.object != service_object::SYSTEM_INFO {
+                return Err(ErrorCode::InvalidHandle);
+            }
+            let stats = services::system_stats().encode();
+            if (a[2] as usize) < stats.len() {
+                return Err(ErrorCode::InvalidArgument);
+            }
+            memory::copy_to_user(pml4, a[1], &stats)?;
+            Ok(stats.len() as u64)
+        }
+        Syscall::MandateQuery => {
+            let m = process::mandate_of(pid).ok_or(ErrorCode::NotFound)?;
+            let bytes = mandate::query(m).ok_or(ErrorCode::NotFound)?;
+            if (a[1] as usize) < bytes.len() {
+                return Err(ErrorCode::InvalidArgument);
+            }
+            memory::copy_to_user(pml4, a[0], &bytes)?;
+            Ok(bytes.len() as u64)
+        }
+    }
+}
+
+/// Validează un interval utilizator ca scriptibil, fără să scrie nimic (ca un
+/// mesaj să nu fie scos din coadă dacă nu poate fi livrat).
+fn check_writable(pml4: u64, addr: u64, len: u64) -> Result<(), ErrorCode> {
+    if len == 0 {
+        return Ok(());
+    }
+    let mut va = addr & !0xFFF;
+    let end = addr.checked_add(len).ok_or(ErrorCode::InvalidArgument)?;
+    if end > memory::USER_END {
+        return Err(ErrorCode::InvalidArgument);
+    }
+    while va < end {
+        let pte = memory::user_page(pml4, va).ok_or(ErrorCode::InvalidArgument)?;
+        if pte & memory::flags::WRITABLE == 0 {
+            return Err(ErrorCode::InvalidArgument);
+        }
+        va += 4096;
+    }
+    Ok(())
+}

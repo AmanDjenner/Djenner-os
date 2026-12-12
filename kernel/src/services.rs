@@ -1,175 +1,152 @@
-//! Serviciile de bază ale v0.1: `log` și `monitor`.
-//!
-//! Fiecare serviciu rulează ca task separat și comunică doar prin IPC, pe un
-//! canal propriu. Răspunsurile sunt text în limba română, ca administratorul
-//! să poată citi direct ce face sistemul. În v0.1 serviciile sunt fire ale
-//! kernelului; din v0.2 se mută în spațiul utilizator, cu același protocol.
+//! Registrul serviciilor. Serviciile `log` și `monitor` sunt **procese din
+//! spațiul utilizator** (user/programs/src/bin/{log,monitor}.rs); kernelul doar
+//! le pornește, le dă capabilitățile și ține evidența numelor pentru
+//! `ServiceConnect`. Comunicarea are loc numai prin IPC (`ChannelCall`).
 
+use crate::cap::Cap;
+use crate::scheduler::{self, TaskId};
 use crate::sync::SpinLock;
-use crate::{apic, cap, ipc, klog, memory, scheduler, time};
+use crate::{apic, ipc, memory, process, time};
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::fmt::Write;
-use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use djenner_abi::cap::{Handle, Rights};
+use djenner_abi::cap::{Handle, ObjectKind, Rights, service_object};
 use djenner_abi::error::ErrorCode;
-use djenner_abi::ipc::{MessageFlags, MessageHeader, PAYLOAD_MAX, label};
+use djenner_abi::ipc::{MessageHeader, PAYLOAD_MAX, label};
+use djenner_abi::mandate::Domain;
+use djenner_abi::sysinfo::SystemStats;
 
 /// `log`: scrie payload-ul (text UTF-8) în jurnalul sistemului.
 pub const LOG_WRITE: u32 = label::SERVICE_BASE + 1;
 
-struct Service {
+struct Entry {
     name: &'static str,
-    entry: fn(),
-    /// Capătul serverului, în spațiul task-ului serviciului (0 = încă nepublicat).
-    server_end: AtomicU32,
+    /// Capătul client principal, în spațiul firului kernelului (task 0).
+    client: Handle,
+    pid: TaskId,
+    /// Domeniul (ADR-0007) verificat când un agent cu mandat se conectează.
+    domain: Domain,
 }
 
-static SERVICES: [Service; 2] = [
-    Service {
-        name: "log",
-        entry: log_service,
-        server_end: AtomicU32::new(0),
-    },
-    Service {
-        name: "monitor",
-        entry: monitor_service,
-        server_end: AtomicU32::new(0),
-    },
-];
+static REGISTRY: SpinLock<Vec<Entry>> = SpinLock::new(Vec::new());
 
-/// Capetele client, în spațiul firului kernelului (task 0).
-static CLIENTS: SpinLock<Vec<(&'static str, Handle)>> = SpinLock::new(Vec::new());
-static LOG_LINES: AtomicU64 = AtomicU64::new(0);
-
-/// Pornește toate serviciile.
-pub fn start() -> Result<(), ErrorCode> {
-    for s in &SERVICES {
-        let (client, server) = ipc::channel_create();
-        let id = scheduler::spawn(s.name, s.entry)?;
-        let moved = cap::transfer(server, id)?;
-        s.server_end.store(moved.raw(), Ordering::Release);
-        CLIENTS.lock().push((s.name, client));
+/// Pornește un serviciu din imaginea de boot și îl înregistrează sub `name`.
+/// Serviciul primește capătul de ascultare la handle-ul 1 și `extra` după el.
+pub fn register(
+    name: &'static str,
+    program: &str,
+    domain: Domain,
+    extra: Vec<Cap>,
+) -> Result<TaskId, ErrorCode> {
+    let (client, server) = ipc::channel_create();
+    let server_cap = crate::cap::remove(server)?;
+    let mut caps = alloc::vec![server_cap];
+    caps.extend(extra);
+    let pid = match process::spawn(program, caps, None) {
+        Ok(p) => p,
+        Err(e) => {
+            let _ = ipc::close(client);
+            return Err(e);
+        }
+    };
+    let mut reg = REGISTRY.lock();
+    if let Some(old) = reg.iter().position(|e| e.name == name) {
+        let e = reg.remove(old);
+        drop(reg);
+        let _ = ipc::close(e.client);
+        reg = REGISTRY.lock();
     }
+    reg.push(Entry {
+        name,
+        client,
+        pid,
+        domain,
+    });
+    Ok(pid)
+}
+
+/// Pornește serviciile de bază.
+pub fn start() -> Result<(), ErrorCode> {
+    register("log", "log", Domain::Workspace, Vec::new())?;
+    let sysinfo = Cap::new(
+        ObjectKind::Service,
+        service_object::SYSTEM_INFO,
+        Rights::READ,
+    );
+    register("monitor", "monitor", Domain::Services, alloc::vec![sysinfo])?;
     Ok(())
 }
 
-/// Un handle client (SEND|RECV, fără GRANT) către serviciul `name`.
-pub fn connect(name: &str) -> Result<Handle, ErrorCode> {
-    let h = CLIENTS
+/// Domeniul unui serviciu înregistrat.
+pub fn domain_of(name: &str) -> Option<Domain> {
+    REGISTRY
         .lock()
         .iter()
-        .find(|(n, _)| *n == name)
-        .map(|&(_, h)| h)
-        .ok_or(ErrorCode::NotFound)?;
-    ipc::derive(h, Rights::SEND | Rights::RECV)
+        .find(|e| e.name == name)
+        .map(|e| e.domain)
 }
 
-/// Trimite o cerere și așteaptă răspunsul; întoarce antetul și textul.
-pub fn call(h: Handle, lbl: u32, payload: &[u8]) -> Result<(MessageHeader, String), ErrorCode> {
-    ipc::send(h, lbl, MessageFlags::NONE, payload)?;
+/// Procesul care implementează serviciul.
+pub fn pid_of(name: &str) -> Option<TaskId> {
+    REGISTRY
+        .lock()
+        .iter()
+        .find(|e| e.name == name)
+        .map(|e| e.pid)
+}
+
+/// Lista serviciilor: (nume, proces, rulează).
+pub fn list() -> Vec<(&'static str, TaskId, bool)> {
+    REGISTRY
+        .lock()
+        .iter()
+        .map(|e| {
+            (
+                e.name,
+                e.pid,
+                process::status(e.pid) == Some(process::Status::Running),
+            )
+        })
+        .collect()
+}
+
+/// Un handle `SEND` către serviciul `name`, în spațiul task-ului curent.
+pub fn connect(name: &str) -> Result<Handle, ErrorCode> {
+    let client = REGISTRY
+        .lock()
+        .iter()
+        .find(|e| e.name == name)
+        .map(|e| e.client)
+        .ok_or(ErrorCode::NotFound)?;
+    ipc::derive_between(0, client, Rights::SEND, scheduler::current_id())
+}
+
+/// Cerere-răspuns către un serviciu, din firul kernelului (consola, testele).
+pub fn call(name: &str, lbl: u32, payload: &[u8]) -> Result<(MessageHeader, String), ErrorCode> {
+    let client = REGISTRY
+        .lock()
+        .iter()
+        .find(|e| e.name == name)
+        .map(|e| e.client)
+        .ok_or(ErrorCode::NotFound)?;
     let mut buf = alloc::vec![0u8; PAYLOAD_MAX];
-    let m = ipc::recv(h, &mut buf)?;
+    let m = ipc::call(client, lbl, payload, &mut buf)?;
     let text = String::from_utf8_lossy(&buf[..m.payload_len as usize]).into_owned();
     Ok((m, text))
 }
 
-fn own_handle(index: usize) -> Handle {
-    loop {
-        if let Some(h) = Handle::new(SERVICES[index].server_end.load(Ordering::Acquire)) {
-            return h;
-        }
-        scheduler::yield_now();
+/// Statisticile întoarse de syscall-ul `SystemInfo`.
+pub fn system_stats() -> SystemStats {
+    let (free, total) = memory::frame_stats();
+    let (hf, ht) = memory::heap_stats();
+    SystemStats {
+        uptime_ns: time::uptime_ns(),
+        timer_ticks: apic::ticks(),
+        context_switches: scheduler::switches(),
+        free_frames: free as u64,
+        total_frames: total as u64,
+        heap_free: hf as u64,
+        heap_total: ht as u64,
+        tasks: scheduler::list().len() as u64,
+        processes: process::running().len() as u64,
     }
-}
-
-/// Bucla comună: primește cereri, tratează PING aici, restul prin `handle`.
-fn serve(index: usize, handle: fn(&MessageHeader, &[u8], &mut String) -> Result<(), &'static str>) {
-    let name = SERVICES[index].name;
-    let h = own_handle(index);
-    klog!(
-        Info,
-        Services,
-        "serviciul „{name}” pornit (task {})",
-        scheduler::current_id()
-    );
-    let mut buf = alloc::vec![0u8; PAYLOAD_MAX];
-    let mut reply = String::new();
-    while let Ok(m) = ipc::recv(h, &mut buf) {
-        reply.clear();
-        let result = match m.label {
-            label::PING => {
-                reply.push_str("pong");
-                Ok(())
-            }
-            label::SHUTDOWN => break,
-            _ => handle(&m, &buf[..m.payload_len as usize], &mut reply),
-        };
-        let flags = match result {
-            Ok(()) => MessageFlags::REPLY,
-            Err(why) => {
-                reply.clear();
-                reply.push_str(why);
-                MessageFlags::from_bits(MessageFlags::REPLY.bits() | MessageFlags::ERROR.bits())
-                    .expect("flaguri cunoscute")
-            }
-        };
-        if m.flags.contains(MessageFlags::ONEWAY) {
-            continue;
-        }
-        if ipc::send(h, m.label, flags, reply.as_bytes()).is_err() {
-            break;
-        }
-    }
-    klog!(Info, Services, "serviciul „{name}” s-a oprit");
-}
-
-fn log_service() {
-    serve(0, |m, payload, reply| match m.label {
-        LOG_WRITE => {
-            let text = core::str::from_utf8(payload).map_err(|_| "textul nu este UTF-8 valid")?;
-            klog!(Info, Services, "[log, de la task {}] {}", m.sender, text);
-            let n = LOG_LINES.fetch_add(1, Ordering::Relaxed) + 1;
-            let _ = write!(reply, "scris (linia {n})");
-            Ok(())
-        }
-        label::STATUS => {
-            let _ = write!(
-                reply,
-                "log: activ, {} linii scrise prin IPC",
-                LOG_LINES.load(Ordering::Relaxed)
-            );
-            Ok(())
-        }
-        _ => Err("etichetă necunoscută pentru serviciul log"),
-    });
-}
-
-fn monitor_service() {
-    serve(1, |m, _, reply| match m.label {
-        label::STATUS => {
-            let up = time::uptime_ns();
-            let (frames_free, _) = memory::frame_stats();
-            let (heap_free, heap_total) = memory::heap_stats();
-            let tasks = scheduler::list();
-            let _ = write!(
-                reply,
-                "monitor: funcționez de {}.{:03} s; {} tick-uri timer; {} comutări de context; \
-                 memorie liberă {} MiB; heap liber {} / {} KiB; {} task-uri:",
-                up / 1_000_000_000,
-                up / 1_000_000 % 1000,
-                apic::ticks(),
-                scheduler::switches(),
-                frames_free as u64 * 4096 / (1024 * 1024),
-                heap_free / 1024,
-                heap_total / 1024,
-                tasks.len()
-            );
-            for (id, name, state) in tasks {
-                let _ = write!(reply, " {id}:{name}({})", state.label_ro());
-            }
-            Ok(())
-        }
-        _ => Err("etichetă necunoscută pentru serviciul monitor"),
-    });
 }

@@ -48,8 +48,19 @@ struct Task {
     state: State,
     /// Adresa `InterruptFrame`-ului salvat (valid când task-ul nu rulează).
     frame: u64,
-    /// Stiva proprie; `None` pentru firul de pornire al kernelului.
+    /// Stiva proprie (de kernel); `None` pentru firul de pornire al kernelului.
     stack: Option<Box<[u8]>>,
+    /// Spațiul de adrese (PML4); 0 = al kernelului.
+    cr3: u64,
+    /// Vârful stivei de kernel (pentru întreruperi și syscall-uri din inelul 3).
+    kstack_top: u64,
+    /// Suspendat de administrator (oprire de urgență, PAUSE): nu primește procesor.
+    paused: bool,
+    /// Proces din spațiul utilizator.
+    user: bool,
+    /// Tick-uri ale timerului în care task-ul a rulat.
+    ticks: u64,
+    runs: u64,
 }
 
 struct Scheduler {
@@ -64,6 +75,7 @@ static SCHED: SpinLock<Scheduler> = SpinLock::new(Scheduler {
     next_id: 1,
 });
 static NEED_RESCHED: AtomicBool = AtomicBool::new(false);
+static IDLE_ID: AtomicU64 = AtomicU64::new(u64::MAX);
 static SWITCHES: AtomicU64 = AtomicU64::new(0);
 
 /// Înregistrează firul curent ca task-ul 0 („kernel”) și vectorul de cedare.
@@ -74,7 +86,24 @@ pub fn init() {
         state: State::Running,
         frame: 0,
         stack: None,
+        cr3: 0,
+        kstack_top: 0,
+        paused: false,
+        user: false,
+        ticks: 0,
+        runs: 0,
     });
+    // Task-ul inactiv rulează doar când nimeni altcineva nu este pregătit, așa
+    // că schedulerul are mereu un loc unde să meargă (ex. după ce procesul
+    // curent s-a terminat).
+    let idle = spawn("inactiv", || {
+        loop {
+            crate::arch::enable_interrupts();
+            crate::arch::halt();
+        }
+    })
+    .expect("task-ul inactiv");
+    IDLE_ID.store(idle, Ordering::Relaxed);
     interrupts::register(YIELD_VECTOR, |_| {
         NEED_RESCHED.store(true, Ordering::Relaxed)
     })
@@ -88,7 +117,135 @@ pub fn init() {
 
 /// Cere o replanificare la ieșirea din întreruperea curentă (apelat de timer).
 pub fn on_tick() {
+    {
+        let mut s = SCHED.lock();
+        let c = s.current;
+        if let Some(t) = s.tasks.get_mut(c) {
+            t.ticks += 1;
+        }
+    }
     NEED_RESCHED.store(true, Ordering::Relaxed);
+}
+
+/// Cere replanificare la ieșirea din întreruperea sau syscall-ul curent.
+pub fn request_resched() {
+    NEED_RESCHED.store(true, Ordering::Relaxed);
+}
+
+/// Tick-uri în care task-ul a rulat.
+pub fn ticks_of(id: TaskId) -> Option<u64> {
+    SCHED
+        .lock()
+        .tasks
+        .iter()
+        .find(|t| t.id == id)
+        .map(|t| t.ticks)
+}
+
+/// De câte ori a primit task-ul procesorul (pentru verificarea suspendării).
+pub fn runs_of(id: TaskId) -> Option<u64> {
+    SCHED
+        .lock()
+        .tasks
+        .iter()
+        .find(|t| t.id == id)
+        .map(|t| t.runs)
+}
+
+/// Suspendă (`true`) sau reia (`false`) un task. Întoarce `false` dacă nu există.
+pub fn set_paused(id: TaskId, paused: bool) -> bool {
+    let mut s = SCHED.lock();
+    match s.tasks.iter_mut().find(|t| t.id == id && t.stack.is_some()) {
+        Some(t) => {
+            t.paused = paused;
+            true
+        }
+        None => false,
+    }
+}
+
+/// `true` dacă task-ul este suspendat.
+pub fn is_paused(id: TaskId) -> bool {
+    SCHED.lock().tasks.iter().any(|t| t.id == id && t.paused)
+}
+
+/// Marchează un task ca terminat (nu mai primește procesor). Resursele lui
+/// (stivă, PML4) sunt eliberate de scheduler după ce nu mai rulează.
+pub fn mark_dead(id: TaskId) {
+    let mut s = SCHED.lock();
+    if let Some(t) = s.tasks.iter_mut().find(|t| t.id == id && t.stack.is_some()) {
+        t.state = State::Dead;
+    }
+    drop(s);
+    NEED_RESCHED.store(true, Ordering::Relaxed);
+}
+
+/// Creează un proces în inelul 3: stivă de kernel proprie, spațiul de adrese
+/// `cr3`, intrare la `entry` cu stiva utilizator `user_rsp`. Task-ul pornește
+/// suspendat; apelantul îl pornește cu `set_paused(id, false)` după ce i-a
+/// pregătit capabilitățile.
+pub fn spawn_user(
+    name: &'static str,
+    cr3: u64,
+    entry: u64,
+    user_rsp: u64,
+) -> Result<TaskId, ErrorCode> {
+    let mut stack = alloc::vec![0u8; STACK_SIZE].into_boxed_slice();
+    let top = (stack.as_mut_ptr() as u64 + STACK_SIZE as u64) & !0xF;
+    let frame_addr = top - size_of::<InterruptFrame>() as u64;
+    let frame = InterruptFrame {
+        r15: 0,
+        r14: 0,
+        r13: 0,
+        r12: 0,
+        r11: 0,
+        r10: 0,
+        r9: 0,
+        r8: 0,
+        rbp: 0,
+        rdi: 0,
+        rsi: 0,
+        rdx: 0,
+        rcx: 0,
+        rbx: 0,
+        rax: 0,
+        vector: 0,
+        error_code: 0,
+        rip: entry,
+        cs: u64::from(gdt::USER_CODE),
+        rflags: 0x202,
+        rsp: user_rsp,
+        ss: u64::from(gdt::USER_DATA),
+    };
+    // SAFETY: `frame_addr` se află în interiorul stivei proaspăt alocate.
+    unsafe { (frame_addr as *mut InterruptFrame).write(frame) };
+    let mut s = SCHED.lock();
+    let id = s.next_id;
+    s.next_id += 1;
+    s.tasks.push(Task {
+        id,
+        name,
+        state: State::Ready,
+        frame: frame_addr,
+        stack: Some(stack),
+        cr3,
+        kstack_top: top,
+        paused: true,
+        user: true,
+        ticks: 0,
+        runs: 0,
+    });
+    Ok(id)
+}
+
+/// Lista task-urilor: (id, nume, stare, proces utilizator, suspendat).
+pub fn list_full() -> Vec<(TaskId, &'static str, State, bool, bool)> {
+    SCHED
+        .lock()
+        .tasks
+        .iter()
+        .map(|t| (t.id, t.name, t.state, t.user, t.paused))
+        .collect()
 }
 
 /// Lista task-urilor: (id, nume, stare).
@@ -171,6 +328,12 @@ pub fn spawn(name: &'static str, entry: fn()) -> Result<TaskId, ErrorCode> {
         state: State::Ready,
         frame: frame_addr,
         stack: Some(stack),
+        cr3: 0,
+        kstack_top: top,
+        paused: false,
+        user: false,
+        ticks: 0,
+        runs: 0,
     });
     drop(s);
     klog!(
@@ -246,7 +409,10 @@ pub fn schedule(frame: u64) -> u64 {
     let mut i = 0;
     while i < s.tasks.len() {
         if i != current && s.tasks[i].state == State::Dead {
-            s.tasks.remove(i);
+            let t = s.tasks.remove(i);
+            if t.cr3 != 0 {
+                let _ = crate::memory::free_frame(t.cr3);
+            }
             if i < current {
                 current -= 1;
             }
@@ -255,19 +421,39 @@ pub fn schedule(frame: u64) -> u64 {
         }
     }
     let len = s.tasks.len();
-    let Some(next) = (1..=len)
+    let idle = IDLE_ID.load(Ordering::Relaxed);
+    let runnable = |t: &Task| t.state == State::Ready && !t.paused;
+    let pick = (1..=len)
         .map(|k| (current + k) % len)
-        .find(|&i| s.tasks[i].state == State::Ready)
-    else {
-        // Niciun task pregătit (cel curent e blocat sau terminat): revenim în el;
-        // va ceda din nou procesorul la următorul tick.
+        .find(|&i| runnable(&s.tasks[i]) && s.tasks[i].id != idle)
+        .or_else(|| (0..len).find(|&i| runnable(&s.tasks[i])));
+    let Some(next) = pick else {
+        // Nici măcar task-ul inactiv (doar înainte de `init`): revenim.
         s.current = current;
+        if s.tasks[current].state == State::Ready {
+            s.tasks[current].state = State::Running;
+        }
         return frame;
     };
     s.current = next;
     s.tasks[next].state = State::Running;
+    s.tasks[next].runs += 1;
     if next != current {
         SWITCHES.fetch_add(1, Ordering::Relaxed);
     }
-    s.tasks[next].frame
+    let t = &s.tasks[next];
+    // Spațiul de adrese și stiva de kernel ale task-ului următor. Rulăm pe stiva
+    // (de kernel) a task-ului vechi, care e în jumătatea partajată a memoriei.
+    crate::memory::switch_to(t.cr3);
+    if t.user {
+        gdt::set_rsp0(t.kstack_top);
+        crate::syscall::set_kernel_stack(t.kstack_top);
+    }
+    t.frame
+}
+
+/// PML4-ul task-ului curent (0 = al kernelului).
+pub fn current_cr3() -> u64 {
+    let s = SCHED.lock();
+    s.tasks[s.current].cr3
 }

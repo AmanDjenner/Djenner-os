@@ -199,6 +199,38 @@ extern "sysv64" fn interrupt_dispatch(frame: &mut InterruptFrame) -> u64 {
 }
 
 fn handle(frame: &mut InterruptFrame) {
+    if frame.vector == crate::syscall::SYSCALL_VECTOR {
+        crate::syscall::dispatch(frame);
+        return;
+    }
+    // O excepție venită din inelul 3 oprește doar procesul vinovat, nu sistemul.
+    if frame.vector < 32 && frame.cs & 3 == 3 {
+        let pid = crate::scheduler::current_id();
+        let v = frame.vector as usize;
+        let why = if v == 14 {
+            let addr = read_cr2();
+            let what = if frame.error_code & 1 == 0 {
+                "pagină nemapată"
+            } else {
+                "acces interzis"
+            };
+            let op = if frame.error_code & 2 != 0 {
+                "scriere"
+            } else if frame.error_code & 16 != 0 {
+                "execuție"
+            } else {
+                "citire"
+            };
+            alloc::format!(
+                "eroare de pagină: {op} la 0x{addr:x} ({what}), rip=0x{:x}",
+                frame.rip
+            )
+        } else {
+            alloc::format!("excepția {v} ({}) la rip=0x{:x}", EXCEPTIONS[v], frame.rip)
+        };
+        crate::process::terminate(pid, crate::process::Status::Faulted(why));
+        return;
+    }
     match frame.vector {
         3 => {
             BREAKPOINTS.fetch_add(1, Ordering::Relaxed);

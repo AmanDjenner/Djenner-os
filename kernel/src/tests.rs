@@ -22,10 +22,11 @@ pub fn results() -> Vec<(&'static str, &'static str, bool)> {
 }
 
 /// Rulează testele și întoarce `true` dacă toate trec.
-pub fn run_all(info: &'static BootInfo, tests: &[Test]) -> bool {
+pub fn run_all(info: &'static BootInfo, groups: &[&[Test]]) -> bool {
+    let tests: alloc::vec::Vec<&Test> = groups.iter().flat_map(|g| g.iter()).collect();
     klog!(Info, Services, "rulez {} teste interne", tests.len());
     let mut failed = 0;
-    for t in tests {
+    for t in &tests {
         let r = (t.run)(info);
         RESULTS.lock().push((t.id, t.name, r.is_ok()));
         match r {

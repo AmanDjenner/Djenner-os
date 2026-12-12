@@ -1,0 +1,406 @@
+//! Runtime-ul minimal al programelor DJENNER OS (ring 3).
+//!
+//! Oferă punctul de intrare (`entry!`), handler-ul de panică și funcții sigure
+//! peste apelurile de sistem din `djenner_abi::syscall`. Convenția de apel:
+//! `rax` = număr, argumente în `rdi, rsi, rdx, r10, r8, r9`; la întoarcere
+//! `rax` = 0 sau codul de eroare, `rdx` = valoarea.
+
+#![no_std]
+
+pub mod service;
+
+use core::arch::asm;
+use core::fmt;
+pub use djenner_abi as abi;
+use djenner_abi::error::ErrorCode;
+use djenner_abi::ipc::{HEADER_SIZE, MAX_CAPS, MESSAGE_MAX, MessageFlags, MessageHeader};
+use djenner_abi::log::{LogLevel, Subsystem};
+use djenner_abi::mandate::{Mandate, Usage};
+use djenner_abi::syscall::Syscall;
+use djenner_abi::sysinfo::SystemStats;
+
+/// Rezultatul unui apel de sistem.
+pub type SysResult<T> = Result<T, ErrorCode>;
+
+/// Un handle din spațiul de capabilități al procesului.
+pub type Handle = u32;
+
+/// Apel de sistem brut (folosit și de testele care trimit argumente invalide).
+#[inline(always)]
+pub fn raw_syscall(n: u64, a: [u64; 6]) -> (u64, u64) {
+    let (rax, rdx): (u64, u64);
+    // SAFETY: `syscall` intră în kernel, care validează toate argumentele;
+    // instrucțiunea distruge doar `rcx` și `r11`, declarați mai jos.
+    unsafe {
+        asm!(
+            "syscall",
+            inlateout("rax") n => rax,
+            in("rdi") a[0],
+            in("rsi") a[1],
+            inlateout("rdx") a[2] => rdx,
+            in("r10") a[3],
+            in("r8") a[4],
+            in("r9") a[5],
+            lateout("rcx") _,
+            lateout("r11") _,
+            options(nostack),
+        );
+    }
+    (rax, rdx)
+}
+
+fn sys(call: Syscall, a: [u64; 6]) -> SysResult<u64> {
+    let (rax, rdx) = raw_syscall(call.number(), a);
+    if rax == 0 {
+        Ok(rdx)
+    } else {
+        Err(ErrorCode::from_raw(rax as u32).unwrap_or(ErrorCode::Unsupported))
+    }
+}
+
+/// Scrie o linie în jurnalul sistemului.
+pub fn log_with(level: LogLevel, text: &str) {
+    let _ = sys(
+        Syscall::Log,
+        [
+            level as u64,
+            Subsystem::Services as u64,
+            text.as_ptr() as u64,
+            text.len() as u64,
+            0,
+            0,
+        ],
+    );
+}
+
+/// Scrie o linie informativă în jurnal.
+pub fn log(text: &str) {
+    log_with(LogLevel::Info, text);
+}
+
+/// Termină procesul.
+pub fn exit(code: i64) -> ! {
+    let _ = sys(Syscall::Exit, [code as u64, 0, 0, 0, 0, 0]);
+    loop {
+        core::hint::spin_loop();
+    }
+}
+
+/// Cedează procesorul.
+pub fn yield_now() {
+    let _ = sys(Syscall::Yield, [0; 6]);
+}
+
+/// Doarme cel puțin `ns` nanosecunde.
+pub fn sleep_ns(ns: u64) {
+    let _ = sys(Syscall::Sleep, [ns, 0, 0, 0, 0, 0]);
+}
+
+/// Nanosecunde de la pornire.
+pub fn clock_ns() -> u64 {
+    sys(Syscall::ClockMonotonic, [0; 6]).unwrap_or(0)
+}
+
+/// Mapează memorie anonimă, umplută cu zero. `hint` = 0 lasă kernelul să aleagă adresa.
+pub fn memory_map(hint: u64, len: u64, writable: bool) -> SysResult<u64> {
+    let rights = abi::cap::Rights::READ.bits()
+        | if writable {
+            abi::cap::Rights::WRITE.bits()
+        } else {
+            0
+        };
+    sys(Syscall::MemoryMap, [hint, len, u64::from(rights), 0, 0, 0])
+}
+
+/// Eliberează memorie mapată cu [`memory_map`].
+pub fn memory_unmap(addr: u64, len: u64) -> SysResult<()> {
+    sys(Syscall::MemoryUnmap, [addr, len, 0, 0, 0, 0]).map(|_| ())
+}
+
+/// Închide un handle.
+pub fn handle_close(h: Handle) -> SysResult<()> {
+    sys(Syscall::HandleClose, [u64::from(h), 0, 0, 0, 0, 0]).map(|_| ())
+}
+
+/// Tipul obiectului și drepturile unui handle: `(kind, rights)`.
+pub fn handle_inspect(h: Handle) -> SysResult<(u32, u32)> {
+    sys(Syscall::HandleInspect, [u64::from(h), 0, 0, 0, 0, 0]).map(|v| ((v >> 32) as u32, v as u32))
+}
+
+/// Un handle nou către același obiect, cu drepturi restrânse.
+pub fn handle_restrict(h: Handle, mask: abi::cap::Rights) -> SysResult<Handle> {
+    sys(
+        Syscall::HandleRestrict,
+        [u64::from(h), u64::from(mask.bits()), 0, 0, 0, 0],
+    )
+    .map(|v| v as Handle)
+}
+
+/// Retrage toate capabilitățile derivate din `h`.
+pub fn handle_revoke(h: Handle) -> SysResult<()> {
+    sys(Syscall::HandleRevoke, [u64::from(h), 0, 0, 0, 0, 0]).map(|_| ())
+}
+
+/// Creează un canal; întoarce cele două capete.
+pub fn channel_create() -> SysResult<(Handle, Handle)> {
+    sys(Syscall::ChannelCreate, [0; 6]).map(|v| (v as Handle, (v >> 32) as Handle))
+}
+
+fn encode(
+    label: u32,
+    flags: MessageFlags,
+    payload: &[u8],
+    buf: &mut [u8; MESSAGE_MAX],
+) -> SysResult<usize> {
+    let h = MessageHeader {
+        label,
+        flags,
+        cap_count: 0,
+        payload_len: payload.len() as u32,
+        sender: 0,
+    };
+    buf[..HEADER_SIZE].copy_from_slice(&h.encode()?);
+    buf[HEADER_SIZE..HEADER_SIZE + payload.len()].copy_from_slice(payload);
+    Ok(HEADER_SIZE + payload.len())
+}
+
+/// Trimite un mesaj; capabilitățile din `caps` (cu drept `GRANT`) sunt mutate la destinatar.
+pub fn send(
+    h: Handle,
+    label: u32,
+    flags: MessageFlags,
+    payload: &[u8],
+    caps: &[Handle],
+) -> SysResult<()> {
+    let mut buf = [0u8; MESSAGE_MAX];
+    let n = encode(label, flags, payload, &mut buf)?;
+    sys(
+        Syscall::ChannelSend,
+        [
+            u64::from(h),
+            buf.as_ptr() as u64,
+            n as u64,
+            caps.as_ptr() as u64,
+            caps.len() as u64,
+            0,
+        ],
+    )
+    .map(|_| ())
+}
+
+/// Un mesaj primit.
+pub struct Received {
+    /// Antetul (expeditorul este completat de kernel).
+    pub header: MessageHeader,
+    /// Capabilitățile primite (primele `header.cap_count`).
+    pub caps: [Handle; MAX_CAPS],
+}
+
+impl Received {
+    /// Payload-ul, din bufferul dat la primire.
+    pub fn payload<'a>(&self, buf: &'a [u8]) -> &'a [u8] {
+        &buf[HEADER_SIZE..HEADER_SIZE + self.header.payload_len as usize]
+    }
+}
+
+/// Primește un mesaj (blocant) în `buf`.
+pub fn recv(h: Handle, buf: &mut [u8; MESSAGE_MAX]) -> SysResult<Received> {
+    let mut caps = [0 as Handle; MAX_CAPS];
+    sys(
+        Syscall::ChannelRecv,
+        [
+            u64::from(h),
+            buf.as_mut_ptr() as u64,
+            buf.len() as u64,
+            caps.as_mut_ptr() as u64,
+            0,
+            0,
+        ],
+    )?;
+    Ok(Received {
+        header: MessageHeader::decode(buf)?,
+        caps,
+    })
+}
+
+/// Trimite o cerere și așteaptă răspunsul (RPC). Răspunsul ajunge în `reply`.
+pub fn call(
+    h: Handle,
+    label: u32,
+    payload: &[u8],
+    reply: &mut [u8; MESSAGE_MAX],
+) -> SysResult<MessageHeader> {
+    let mut buf = [0u8; MESSAGE_MAX];
+    let n = encode(label, MessageFlags::NONE, payload, &mut buf)?;
+    sys(
+        Syscall::ChannelCall,
+        [
+            u64::from(h),
+            buf.as_ptr() as u64,
+            n as u64,
+            reply.as_mut_ptr() as u64,
+            reply.len() as u64,
+            0,
+        ],
+    )?;
+    MessageHeader::decode(reply)
+}
+
+/// Creează un proces din programul `name` al imaginii de boot.
+pub fn process_create(
+    factory: Handle,
+    name: &str,
+    caps: &[Handle],
+    mandate: Option<&Mandate>,
+) -> SysResult<Handle> {
+    let enc = mandate.map(Mandate::encode);
+    let mptr = enc.as_ref().map_or(0, |b| b.as_ptr() as u64);
+    sys(
+        Syscall::ProcessCreate,
+        [
+            u64::from(factory),
+            name.as_ptr() as u64,
+            name.len() as u64,
+            caps.as_ptr() as u64,
+            caps.len() as u64,
+            mptr,
+        ],
+    )
+    .map(|v| v as Handle)
+}
+
+/// Conectare la serviciul `name`.
+pub fn service_connect(directory: Handle, name: &str) -> SysResult<Handle> {
+    sys(
+        Syscall::ServiceConnect,
+        [
+            u64::from(directory),
+            name.as_ptr() as u64,
+            name.len() as u64,
+            0,
+            0,
+            0,
+        ],
+    )
+    .map(|v| v as Handle)
+}
+
+/// Statisticile sistemului.
+pub fn system_info(h: Handle) -> SysResult<SystemStats> {
+    let mut buf = [0u8; SystemStats::SIZE];
+    sys(
+        Syscall::SystemInfo,
+        [
+            u64::from(h),
+            buf.as_mut_ptr() as u64,
+            buf.len() as u64,
+            0,
+            0,
+            0,
+        ],
+    )?;
+    SystemStats::decode(&buf).ok_or(ErrorCode::InvalidArgument)
+}
+
+/// Mărimea răspunsului `MandateQuery`: mandatul + consumul.
+pub const MANDATE_QUERY_SIZE: usize = Mandate::ENCODED_SIZE + 24;
+
+/// Mandatul procesului curent și consumul lui.
+pub fn mandate_query() -> SysResult<(Mandate, Usage)> {
+    let mut b = [0u8; MANDATE_QUERY_SIZE];
+    sys(
+        Syscall::MandateQuery,
+        [b.as_mut_ptr() as u64, b.len() as u64, 0, 0, 0, 0],
+    )?;
+    let m = Mandate::decode(&b).map_err(|_| ErrorCode::InvalidArgument)?;
+    let o = Mandate::ENCODED_SIZE;
+    let u32_at = |i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+    let mut e = [0u8; 8];
+    e.copy_from_slice(&b[o + 4..o + 12]);
+    Ok((
+        m,
+        Usage {
+            actions: u32_at(o),
+            elapsed_s: u64::from_le_bytes(e),
+            memory_mib: u32_at(o + 12),
+            processes: u32_at(o + 16),
+        },
+    ))
+}
+
+/// Buffer de text de mărime fixă, pentru formatare fără alocare.
+pub struct Text<const N: usize> {
+    buf: [u8; N],
+    len: usize,
+}
+
+impl<const N: usize> Text<N> {
+    /// Buffer gol.
+    pub const fn new() -> Self {
+        Text {
+            buf: [0; N],
+            len: 0,
+        }
+    }
+
+    /// Conținutul (textul este trunchiat la N octeți, la o limită de caracter).
+    pub fn as_str(&self) -> &str {
+        core::str::from_utf8(&self.buf[..self.len]).unwrap_or("")
+    }
+
+    /// Golește bufferul.
+    pub fn clear(&mut self) {
+        self.len = 0;
+    }
+}
+
+impl<const N: usize> Default for Text<N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<const N: usize> fmt::Write for Text<N> {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        for ch in s.chars() {
+            let mut tmp = [0u8; 4];
+            let enc = ch.encode_utf8(&mut tmp).as_bytes();
+            if self.len + enc.len() > N {
+                return Err(fmt::Error);
+            }
+            self.buf[self.len..self.len + enc.len()].copy_from_slice(enc);
+            self.len += enc.len();
+        }
+        Ok(())
+    }
+}
+
+/// `logf!("x = {}", x)` — jurnal formatat, fără alocare.
+#[macro_export]
+macro_rules! logf {
+    ($($arg:tt)*) => {{
+        let mut t = $crate::Text::<512>::new();
+        let _ = core::fmt::Write::write_fmt(&mut t, format_args!($($arg)*));
+        $crate::log(t.as_str());
+    }};
+}
+
+/// Definește punctul de intrare: `entry!(main)`, cu `fn main() -> i64`.
+#[macro_export]
+macro_rules! entry {
+    ($main:path) => {
+        #[unsafe(no_mangle)]
+        pub extern "C" fn _start() -> ! {
+            let code: i64 = $main();
+            $crate::exit(code)
+        }
+    };
+}
+
+#[panic_handler]
+fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
+    let mut t = Text::<512>::new();
+    let _ = fmt::Write::write_fmt(&mut t, format_args!("panică în proces: {}", info.message()));
+    log_with(LogLevel::Error, t.as_str());
+    exit(-1)
+}

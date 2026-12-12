@@ -65,6 +65,21 @@ pub fn tss_ist(index: u8) -> u64 {
     }
 }
 
+/// Selectorii segmentelor utilizator (cu RPL 3).
+pub const USER_CODE: u16 = 0x20 | 3;
+pub const USER_DATA: u16 = 0x18 | 3;
+
+/// Stiva kernelului pe care CPU o încarcă la o întrerupere venită din inelul 3.
+pub fn set_rsp0(top: u64) {
+    // SAFETY: scriere în TSS-ul static; câmp nealiniat scris prin `write_unaligned`.
+    unsafe {
+        let rsp = core::ptr::addr_of_mut!((*TSS.get()).rsp);
+        let mut v = rsp.read_unaligned();
+        v[0] = top;
+        rsp.write_unaligned(v);
+    }
+}
+
 /// Încarcă GDT-ul, reîncarcă registrele de segment și TSS-ul.
 pub fn init() {
     let mut ist = [0u64; 7];

@@ -1,0 +1,13 @@
+[package]
+name = "djenner-programs"
+description = "Serviciile și programele de test din spațiul utilizator."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+build = "build.rs"
+autobins = true
+
+[dependencies]
+djenner-rt = { path = "../rt" }
+djenner-abi = { path = "../../core/abi" }

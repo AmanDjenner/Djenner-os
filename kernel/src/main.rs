@@ -18,16 +18,20 @@ mod interrupts;
 mod ipc;
 mod keyboard;
 mod log;
+mod mandate;
 mod memory;
 mod pit;
+mod process;
 mod qemu;
 mod scheduler;
 mod serial;
 mod services;
 mod shell;
 mod sync;
+mod syscall;
 mod tests;
 mod time;
+mod usertests;
 
 use djenner_abi::boot::{BootInfo, MemoryKind, MemoryRegion, validate_memory_map};
 use tests::Test;
@@ -94,6 +98,14 @@ pub extern "sysv64" fn kernel_entry(info: *const BootInfo) -> ! {
         free_regions
     );
     memory::init(info, map);
+    let (smep, smap) = syscall::init();
+    klog!(
+        Info,
+        Cpu,
+        "syscall activ; protecții: SMEP {}, SMAP {}",
+        if smep { "da" } else { "nu" },
+        if smap { "da" } else { "nu" }
+    );
     scheduler::init();
     apic::init();
     arch::enable_interrupts();
@@ -110,7 +122,7 @@ pub extern "sysv64" fn kernel_entry(info: *const BootInfo) -> ! {
         info.framebuffer.height
     );
 
-    let ok = tests::run_all(info, TESTS);
+    let ok = tests::run_all(info, &[TESTS, usertests::TESTS]);
     finish(ok)
 }
 
@@ -499,35 +511,44 @@ static TESTS: &[Test] = &[
     },
     Test {
         id: "SVC-01",
-        name: "serviciile log și monitor răspund prin IPC la PING și STATUS",
+        name: "serviciile log și monitor (procese în inelul 3) răspund prin IPC la PING și STATUS",
         run: |_| {
             use djenner_abi::ipc::{MessageFlags, label};
             for name in ["log", "monitor"] {
-                let h = services::connect(name).map_err(|_| "serviciu negăsit")?;
-                let (m, text) = services::call(h, label::PING, &[]).map_err(|_| "PING a eșuat")?;
+                let pid = services::pid_of(name).ok_or("serviciu negăsit")?;
+                if !process::saw_ring3(pid)
+                    && process::status(pid) != Some(process::Status::Running)
+                {
+                    return Err("serviciul nu rulează ca proces");
+                }
+                let (m, text) =
+                    services::call(name, label::PING, &[]).map_err(|e| e.description_ro())?;
                 if !m.flags.contains(MessageFlags::REPLY) || text != "pong" {
                     return Err("răspuns PING greșit");
                 }
+                if u64::from(m.sender) != pid {
+                    return Err("răspunsul nu vine de la procesul serviciului");
+                }
                 let (m, text) =
-                    services::call(h, label::STATUS, &[]).map_err(|_| "STATUS a eșuat")?;
+                    services::call(name, label::STATUS, &[]).map_err(|_| "STATUS a eșuat")?;
                 if m.flags.contains(MessageFlags::ERROR) || !text.starts_with(name) {
                     return Err("răspuns STATUS greșit");
                 }
                 klog!(Info, Services, "STATUS {name}: {text}");
-                let (m, _) = services::call(h, 0xFFFF, &[]).map_err(|_| "cerere necunoscută")?;
+                let (m, _) = services::call(name, 0xFFFF, &[]).map_err(|_| "cerere necunoscută")?;
                 if !m.flags.contains(MessageFlags::ERROR) {
                     return Err("eticheta necunoscută nu a fost refuzată");
                 }
-                ipc::close(h).map_err(|_| "close")?;
+                if !process::saw_ring3(pid) {
+                    return Err("serviciul nu a executat syscall-uri din inelul 3");
+                }
             }
-            let h = services::connect("log").map_err(|_| "log negăsit")?;
             let (m, text) = services::call(
-                h,
+                "log",
                 services::LOG_WRITE,
                 "salut de la testul SVC-01".as_bytes(),
             )
             .map_err(|_| "LOG_WRITE a eșuat")?;
-            ipc::close(h).map_err(|_| "close")?;
             if m.flags.contains(MessageFlags::ERROR) || !text.starts_with("scris") {
                 return Err("log nu a confirmat scrierea");
             }
