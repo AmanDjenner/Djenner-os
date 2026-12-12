@@ -1,4 +1,4 @@
-# ABI-ul syscall-urilor (v0.2)
+# ABI-ul syscall-urilor (v0.2.1)
 
 Sursa de adevăr: `core/abi/src/syscall.rs` (numere stabile, testate pe host) și
 `kernel/src/syscall.rs` (implementarea). Biblioteca programelor: `user/rt` (`djenner-rt`).
@@ -47,9 +47,13 @@ Numele din cerința v0.2 sunt adaptate la convențiile existente (ABI-ul v0.1 nu
 | `0x30` | `MemoryMap` | `memory_allocate` | `hint, len, rights` | adresa | `READ` obligatoriu; `len > 0`; cota procesului; limita mandatului; fără suprapuneri; memoria e zero-inițializată, niciodată executabilă |
 | `0x31` | `MemoryUnmap` | `memory_release` | `addr, len` | — | doar memorie anonimă proprie (codul și stiva nu pot fi demapate) |
 | `0x40` | `ProcessCreate` | `process_create` | `factory, name_ptr, name_len, caps_ptr, caps_len, mandate_ptr` | handle `Task` | capabilitate fabrică (`Task`/`FACTORY`, `MANAGE`); capabilitățile date copilului sunt **mutate**; mandatul copilului doar reduce (`can_delegate`); limita de procese a mandatului |
+| `0x41` | `ProcessTerminate` | — (v0.2.1) | `task_handle` | — | `MANAGE` pe handle-ul `Task` al copilului; sub mandat: acțiune **ireversibilă** în „alți agenți” (standard → așteaptă `aproba`/`respinge`, max. 120 s; autonom → doar dacă e pre-autorizată) |
 | `0x50` | `ServiceConnect` | `service_connect` | `directory, name_ptr, name_len` | handle `SEND` | capabilitate director (`Service`/`DIRECTORY`, `READ`); domeniul serviciului trebuie să fie în mandat |
 | `0x51` | `SystemInfo` | — | `sysinfo, buf_ptr, buf_len` | 72 | capabilitate `Service`/`SYSTEM_INFO` |
 | `0x60` | `MandateQuery` | — | `buf_ptr, buf_len` | 56 | `NotFound` fără mandat; doar citire: **nu există syscall care modifică un mandat** |
+
+`ProcessCreate` sub mandat cere în plus permisiunea de delegare a mandatului și refuză
+programele interne (servicii, programe de test).
 
 ## Formate
 * Mesaj IPC: `MessageHeader` (16 octeți, `core/abi/src/ipc.rs`) + payload (≤ `PAYLOAD_MAX`).
@@ -59,11 +63,17 @@ Numele din cerința v0.2 sunt adaptate la convențiile existente (ABI-ul v0.1 nu
   `REPLY|ERROR` și o explicație în română), apoi închide capătul.
 * `SystemStats`: 9 × u64, `core/abi/src/sysinfo.rs`.
 * `MandateQuery`: `Mandate::encode()` (32 octeți), apoi consumul: `actions` u32 @32,
-  `elapsed_s` u64 @36, `memory_mib` u32 @44, `processes` u32 @48, 4 octeți rezervați.
+  `elapsed_s` u64 @36, `memory_mib` u32 @44, `processes` u32 @48, indicatori u32 @52
+  (bit 0 = `Mandate::FLAG_DELEGATION`; până la v0.2 erau rezervați, cu valoarea 0).
 
 ## Capabilitățile inițiale ale unui proces
 Programul primește în handle-urile 1, 2, … capabilitățile date la creare, în ordine. Serviciile:
 `log` → 1 = canalul de ascultare; `monitor` → 1 = ascultare, 2 = `SYSTEM_INFO`.
+
+Proces pornit din consolă sub mandat (`porneste p --mandat <ID>`): 1 = directorul de servicii,
+apoi fabrica de procese (doar cu delegare), apoi `SYSTEM_INFO` (doar cu domeniul „servicii”).
+`djenner_rt::agent_caps` calculează aceste handle-uri din `MandateQuery`. Un proces pornit fără
+mandat nu primește nicio capabilitate.
 
 ## Teste
 T1: `core/abi` (numere stabile, decodarea numerelor necunoscute, formatele de mesaj, mandat,

@@ -47,6 +47,65 @@ struct Process {
     mandate: Option<u64>,
     /// A executat cel puțin un syscall din inelul 3 (confirmat de CS-ul salvat).
     saw_ring3: bool,
+    /// Procesul care l-a creat prin `ProcessCreate` (`None` = kernelul / consola).
+    parent: Option<TaskId>,
+    started_ns: u64,
+}
+
+/// Cine poate porni un program din consola de administrare (`porneste`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Launch {
+    /// Program obișnuit: poate rula și fără mandat.
+    Free,
+    /// Agent: pornește doar sub un mandat (`--mandat <ID>`).
+    NeedsMandate,
+    /// Serviciu de sistem sau program intern al testelor: nu se pornește manual.
+    Internal,
+}
+
+/// Politica de lansare. Programele necunoscute politicii sunt interne (refuz implicit).
+pub fn launch_policy(name: &str) -> Option<Launch> {
+    programs::PROGRAMS.iter().find(|(n, _)| *n == name)?;
+    Some(match name {
+        "hello" | "iso_a" | "iso_b" | "memtest" | "badsys" | "spin" => Launch::Free,
+        n if n.starts_with("attack_") => Launch::Free,
+        "agent_demo" | "agent_ajutor" | "agent_standard" | "agent_autonom" | "agent_ostil"
+        | "agent_spin" => Launch::NeedsMandate,
+        _ => Launch::Internal,
+    })
+}
+
+/// Ce afișează consola despre un proces.
+pub struct Info {
+    pub name: &'static str,
+    pub status: Status,
+    pub mandate: Option<u64>,
+    pub anon_pages: usize,
+    pub quota_pages: usize,
+    pub parent: Option<TaskId>,
+    pub saw_ring3: bool,
+    pub started_ns: u64,
+}
+
+/// Detaliile unui proces (și după terminare).
+pub fn info(id: TaskId) -> Option<Info> {
+    PROCS.lock().get(&id).map(|p| Info {
+        name: p.name,
+        status: p.status.clone(),
+        mandate: p.mandate,
+        anon_pages: p.anon.len(),
+        quota_pages: p.quota_pages,
+        parent: p.parent,
+        saw_ring3: p.saw_ring3,
+        started_ns: p.started_ns,
+    })
+}
+
+/// Înregistrează părintele unui proces creat prin syscall.
+pub fn set_parent(child: TaskId, parent: TaskId) {
+    if let Some(p) = PROCS.lock().get_mut(&child) {
+        p.parent = Some(parent);
+    }
 }
 
 static PROCS: SpinLock<BTreeMap<TaskId, Process>> = SpinLock::new(BTreeMap::new());
@@ -145,6 +204,8 @@ pub fn spawn(name: &str, caps: Vec<Cap>, mandate_id: Option<u64>) -> Result<Task
             status: Status::Running,
             mandate: mandate_id,
             saw_ring3: false,
+            parent: None,
+            started_ns: crate::time::uptime_ns(),
         },
     );
     if let Some(m) = mandate_id {
@@ -212,16 +273,21 @@ pub fn anon_pages(id: TaskId) -> usize {
 /// Încheie procesul `id` cu starea dată: închide capabilitățile, eliberează
 /// memoria și îl scoate din planificare. Funcționează și pentru procesul curent.
 pub fn terminate(id: TaskId, status: Status) {
-    let pml4 = {
+    let (pml4, pages, m) = {
         let mut procs = PROCS.lock();
         let Some(p) = procs.get_mut(&id) else { return };
         if p.status != Status::Running {
             return;
         }
         p.status = status.clone();
+        let pages = p.anon.len();
         p.anon.clear();
-        p.pml4
+        (p.pml4, pages, p.mandate)
     };
+    // Memoria procesului se întoarce în limita mandatului.
+    if let Some(m) = m {
+        mandate::release_memory(m, pages);
+    }
     scheduler::mark_dead(id);
     cap::destroy_space(id);
     let freed = memory::destroy_user_half(pml4);

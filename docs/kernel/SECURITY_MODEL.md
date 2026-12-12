@@ -33,7 +33,13 @@
 * Oprirea de urgență (PAUSE, STOP) rulează în firul kernelului, din consola de administrare.
   STOP retrage toate capabilitățile etichetate cu mandatul, apoi termină procesele (MND-K2).
   ROLLBACK este refuzat explicit: nu există încă instantanee.
-* Cererile `AskHuman` sunt refuzate în v0.2 (nu există încă flux de aprobare).
+* Cererile `AskHuman` (ireversibil în regim standard) blochează agentul în kernel până la
+  `aproba` / `respinge` din consolă; fără răspuns în 120 s, acțiunea este refuzată (v0.2.1).
+* Procesele pornite din consolă primesc doar capabilitățile generate din mandat; fără mandat,
+  niciuna. Agenții pornesc doar sub mandat, iar serviciile și programele interne nu pot fi
+  pornite manual (refuz implicit pentru programele necunoscute politicii).
+* Delegarea (sub-agenți) este o permisiune separată a mandatului, verificată la `ProcessCreate`.
+* Paznicul kernelului oprește mandatele expirate, independent de agenți.
 * Fiecare propunere și decizie se scrie în jurnalul de audit, append-only (capabilitate
   `AuditLog` fără `WRITE` de modificare), cu explicație în română.
 * Agenții nu pot modifica kernelul, politicile de securitate sau propriile capabilități.

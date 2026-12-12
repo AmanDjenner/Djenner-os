@@ -15,7 +15,7 @@ pub use djenner_abi as abi;
 use djenner_abi::error::ErrorCode;
 use djenner_abi::ipc::{HEADER_SIZE, MAX_CAPS, MESSAGE_MAX, MessageFlags, MessageHeader};
 use djenner_abi::log::{LogLevel, Subsystem};
-use djenner_abi::mandate::{Mandate, Usage};
+use djenner_abi::mandate::{Domain, Mandate, Usage};
 use djenner_abi::syscall::Syscall;
 use djenner_abi::sysinfo::SystemStats;
 
@@ -303,10 +303,19 @@ pub fn system_info(h: Handle) -> SysResult<SystemStats> {
 }
 
 /// Mărimea răspunsului `MandateQuery`: mandatul + consumul.
-pub const MANDATE_QUERY_SIZE: usize = Mandate::ENCODED_SIZE + 24;
+pub const MANDATE_QUERY_SIZE: usize = Mandate::QUERY_SIZE;
 
-/// Mandatul procesului curent și consumul lui.
-pub fn mandate_query() -> SysResult<(Mandate, Usage)> {
+/// Mandatul procesului curent, așa cum îl vede kernelul (doar citire).
+#[derive(Clone, Copy, Debug)]
+pub struct MandateInfo {
+    pub mandate: Mandate,
+    pub usage: Usage,
+    /// Administratorul a permis delegarea (sub-agenți).
+    pub delegation: bool,
+}
+
+/// Citește mandatul procesului curent. Nu există niciun apel care să-l modifice.
+pub fn mandate_query() -> SysResult<MandateInfo> {
     let mut b = [0u8; MANDATE_QUERY_SIZE];
     sys(
         Syscall::MandateQuery,
@@ -317,15 +326,63 @@ pub fn mandate_query() -> SysResult<(Mandate, Usage)> {
     let u32_at = |i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
     let mut e = [0u8; 8];
     e.copy_from_slice(&b[o + 4..o + 12]);
-    Ok((
-        m,
-        Usage {
+    Ok(MandateInfo {
+        mandate: m,
+        usage: Usage {
             actions: u32_at(o),
             elapsed_s: u64::from_le_bytes(e),
             memory_mib: u32_at(o + 12),
             processes: u32_at(o + 16),
         },
-    ))
+        delegation: u32_at(o + 20) & Mandate::FLAG_DELEGATION != 0,
+    })
+}
+
+/// Capabilitățile pe care kernelul le dă unui proces pornit sub mandat din
+/// consolă (docs/kernel/SYSCALLS.md): 1 = directorul de servicii, apoi fabrica
+/// de procese (doar dacă delegarea e permisă), apoi statisticile sistemului
+/// (doar dacă domeniul „servicii” e în mandat).
+#[derive(Clone, Copy, Debug)]
+pub struct AgentCaps {
+    pub directory: Handle,
+    pub factory: Option<Handle>,
+    pub sysinfo: Option<Handle>,
+}
+
+/// Calculează handle-urile [`AgentCaps`] din mandat.
+pub fn agent_caps(info: &MandateInfo) -> AgentCaps {
+    let mut next = 2;
+    let factory = info.delegation.then(|| {
+        next += 1;
+        next - 1
+    });
+    let sysinfo = info
+        .mandate
+        .scope
+        .contains(Domain::Services)
+        .then_some(next);
+    AgentCaps {
+        directory: 1,
+        factory,
+        sysinfo,
+    }
+}
+
+/// Oprește un proces copil (handle-ul `Task` primit de la `process_create`).
+/// Sub mandat este o acțiune ireversibilă: în regim standard, apelul așteaptă
+/// decizia administratorului.
+pub fn process_terminate(task: Handle) -> SysResult<()> {
+    sys(Syscall::ProcessTerminate, [u64::from(task), 0, 0, 0, 0, 0]).map(|_| ())
+}
+
+/// Apel brut cu un număr arbitrar (pentru testele de securitate).
+pub fn raw_call(number: u64) -> SysResult<u64> {
+    let (rax, rdx) = raw_syscall(number, [0; 6]);
+    if rax == 0 {
+        Ok(rdx)
+    } else {
+        Err(ErrorCode::from_raw(rax as u32).unwrap_or(ErrorCode::InvalidArgument))
+    }
 }
 
 /// Buffer de text de mărime fixă, pentru formatare fără alocare.

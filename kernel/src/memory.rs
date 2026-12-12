@@ -215,6 +215,13 @@ pub fn heap_stats() -> (usize, usize) {
     (h.free_bytes(), h.size())
 }
 
+static HEAP_READY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// `true` după ce heap-ul kernelului poate fi folosit.
+pub fn heap_ready() -> bool {
+    HEAP_READY.load(core::sync::atomic::Ordering::Acquire)
+}
+
 fn init_heap() -> Result<(), ErrorCode> {
     let mut va = HEAP_START;
     while va < HEAP_START + HEAP_SIZE {
@@ -229,6 +236,7 @@ fn init_heap() -> Result<(), ErrorCode> {
             .lock()
             .init(HEAP_START as usize, HEAP_SIZE as usize)
     };
+    HEAP_READY.store(true, core::sync::atomic::Ordering::Release);
     Ok(())
 }
 

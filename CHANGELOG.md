@@ -2,6 +2,28 @@
 
 Doar ce a fost verificat apare ca „gata”. Detaliile testelor: docs/TESTING.md.
 
+## v0.2.1 — 2026-12-12 (verificat în QEMU)
+### Adăugat
+* Consola: `porneste <program> [--mandat <ID>]`, `proces <PID>`, `opreste proces`, `pauza/reia proces`,
+  `mandat nou` (asistent interactiv), `mandat <ID>`, `domenii`, `urmareste <ID>`, `cereri`,
+  `aproba`, `respinge`, `jurnal [n]`; ajutorul pe secțiuni (docs/CONSOLE.md).
+* Flux real de aprobare în regim standard: agentul așteaptă în kernel decizia administratorului.
+* Syscall `ProcessTerminate` (0x41), acțiune ireversibilă reală. `MandateQuery` raportează
+  permisiunea de delegare.
+* Capabilitățile proceselor generate din mandat. Politica de lansare: agenții doar sub mandat,
+  serviciile și programele interne niciodată din consolă.
+* Paznicul mandatelor (oprire la expirare chiar fără syscall-uri); timpul unui mandat oprit
+  rămâne înghețat.
+* Somn real în scheduler (`sleep_until`), folosit de `Sleep`, așteptarea aprobărilor și consolă.
+* Jurnal circular (256 de linii) și ecran liniștit în consola interactivă; anunțurile
+  redesenează promptul.
+* Programe: `agent_demo`, `agent_ajutor`, `agent_standard`, `agent_autonom`, `agent_ostil`.
+* 12 teste T3 noi (40 în total), 1 test ABI nou, ADR-0009, docs/CONSOLE.md, capturi de ecran.
+
+### Corectat
+* Memoria unui proces terminat se întoarce acum în limita mandatului.
+* Versiunea afișată pe ecran: 0.2.1 (era 0.1.0).
+
 ## v0.2 — 2026-12-12 (verificat în QEMU)
 ### Adăugat
 * **Inelul 3:** intrare `syscall` (MSR), ieșire `iretq`, SMEP și SMAP, stivă de kernel per proces (TSS.RSP0).
@@ -28,7 +50,7 @@ Doar ce a fost verificat apare ca „gata”. Detaliile testelor: docs/TESTING.m
 * Scheduler: task inactiv dedicat, suspendare, comutarea CR3 la schimbarea procesului.
 
 ### Încă lipsește (cunoscut)
-* ROLLBACK (nu există instantanee); fluxul de aprobare `AskHuman` (cererile sunt refuzate).
+* ROLLBACK (nu există instantanee); fluxul de aprobare `AskHuman` (rezolvat în v0.2.1).
 * Repornirea automată a serviciilor căzute.
 * `HandleRevoke` nu atinge capabilitățile aflate în mesaje încă neprimite.
 * IPC neblocant (`WouldBlock`), cote CPU, SMP, sistem de fișiere (programele sunt incluse în kernel).

@@ -61,6 +61,8 @@ struct Task {
     /// Tick-uri ale timerului în care task-ul a rulat.
     ticks: u64,
     runs: u64,
+    /// Termenul de trezire (ns de la pornire) pentru un task adormit; 0 = niciunul.
+    wake_at: u64,
 }
 
 struct Scheduler {
@@ -92,6 +94,7 @@ pub fn init() {
         user: false,
         ticks: 0,
         runs: 0,
+        wake_at: 0,
     });
     // Task-ul inactiv rulează doar când nimeni altcineva nu este pregătit, așa
     // că schedulerul are mereu un loc unde să meargă (ex. după ce procesul
@@ -118,10 +121,18 @@ pub fn init() {
 /// Cere o replanificare la ieșirea din întreruperea curentă (apelat de timer).
 pub fn on_tick() {
     {
+        let now = crate::time::uptime_ns();
         let mut s = SCHED.lock();
         let c = s.current;
         if let Some(t) = s.tasks.get_mut(c) {
             t.ticks += 1;
+        }
+        // Trezim task-urile adormite al căror termen a trecut.
+        for t in s.tasks.iter_mut() {
+            if t.state == State::Blocked && t.wake_at != 0 && now >= t.wake_at {
+                t.state = State::Ready;
+                t.wake_at = 0;
+            }
         }
     }
     NEED_RESCHED.store(true, Ordering::Relaxed);
@@ -234,6 +245,7 @@ pub fn spawn_user(
         user: true,
         ticks: 0,
         runs: 0,
+        wake_at: 0,
     });
     Ok(id)
 }
@@ -334,6 +346,7 @@ pub fn spawn(name: &'static str, entry: fn()) -> Result<TaskId, ErrorCode> {
         user: false,
         ticks: 0,
         runs: 0,
+        wake_at: 0,
     });
     drop(s);
     klog!(
@@ -376,6 +389,23 @@ pub fn prepare_block() {
     s.tasks[c].state = State::Blocked;
 }
 
+/// Adoarme task-ul curent până la `deadline` (ns de la pornire), fără să ocupe
+/// procesorul: este blocat și trezit de timer (precizie: un tick, 10 ms).
+/// Poate reveni mai devreme dacă task-ul e trezit cu [`wake`]; apelantul își
+/// verifică din nou condiția.
+pub fn sleep_until(deadline: u64) {
+    if crate::time::uptime_ns() >= deadline {
+        return;
+    }
+    {
+        let mut s = SCHED.lock();
+        let c = s.current;
+        s.tasks[c].wake_at = deadline;
+        s.tasks[c].state = State::Blocked;
+    }
+    yield_now();
+}
+
 /// Trezește un task blocat.
 pub fn wake(id: TaskId) {
     let mut s = SCHED.lock();
@@ -385,6 +415,7 @@ pub fn wake(id: TaskId) {
         .find(|t| t.id == id && t.state == State::Blocked)
     {
         t.state = State::Ready;
+        t.wake_at = 0;
     }
 }
 

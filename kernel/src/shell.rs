@@ -5,7 +5,7 @@ use crate::console::{self, CONSOLE, Rgb};
 #[cfg(not(feature = "qemu-exit"))]
 use crate::keyboard::{self, Key};
 use crate::serial::SERIAL;
-use crate::{apic, arch, mandate, memory, process, scheduler, services, tests, time};
+use crate::{apic, arch, memory, process, scheduler, services, tests, time};
 #[cfg(not(feature = "qemu-exit"))]
 use alloc::{string::String, vec::Vec};
 use core::fmt::{self, Write};
@@ -37,7 +37,22 @@ macro_rules! say {
     }};
 }
 
+#[path = "shell_admin.rs"]
+pub mod admin;
+
+/// Ultima linie de jurnal pe care administratorul a văzut-o (sau a cauzat-o).
+static JOURNAL_SEEN: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+fn mark_journal_seen() {
+    JOURNAL_SEEN.store(
+        crate::log::last_seq(),
+        core::sync::atomic::Ordering::Relaxed,
+    );
+}
+
+/// Lista comenzilor; o intrare cu descriere goală este titlul unei secțiuni.
 const COMMANDS: &[(&str, &str)] = &[
+    ("Sistem", ""),
     ("ajutor", "lista comenzilor"),
     ("despre", "ce este DJENNER OS"),
     (
@@ -45,40 +60,60 @@ const COMMANDS: &[(&str, &str)] = &[
         "starea sistemului, raportată de serviciul monitor (prin IPC)",
     ),
     ("memorie", "memoria fizică și heap-ul kernelului"),
-    ("taskuri", "task-urile care rulează"),
-    (
-        "servicii",
-        "verifică serviciile log și monitor (PING) și măsoară răspunsul",
-    ),
-    ("log <text>", "scrie un mesaj în jurnal, prin serviciul log"),
-    ("procese", "procesele din spațiul utilizator (inelul 3)"),
-    ("programe", "programele din imaginea de boot"),
-    (
-        "mandate",
-        "mandatele agenților: sarcină, stare, procese, acțiuni",
-    ),
-    (
-        "pauza <n>",
-        "OPRIRE DE URGENȚĂ: suspendă procesele mandatului n",
-    ),
-    ("reia <n>", "reia un mandat suspendat"),
-    (
-        "opreste <n>",
-        "OPRIRE DE URGENȚĂ: oprește procesele și retrage drepturile",
-    ),
-    (
-        "rollback <n>",
-        "revenire la starea dinainte (indisponibilă în v0.2)",
-    ),
+    ("taskuri", "task-urile planificatorului"),
+    ("servicii", "verifică serviciile log și monitor (PING)"),
     ("teste", "rezultatele testelor rulate la pornire"),
-    (
-        "autonomie",
-        "demonstrație: cum decide un mandat de agent (Standard / Autonom)",
-    ),
     ("ceas", "timpul de la pornire"),
     ("curata", "șterge ecranul"),
-    ("repornire", "repornește calculatorul"),
-    ("oprire", "oprește mașina virtuală (QEMU)"),
+    (
+        "repornire / oprire",
+        "repornește calculatorul / oprește mașina virtuală",
+    ),
+    ("Procese", ""),
+    ("programe", "programele din imagine și cine le poate porni"),
+    (
+        "porneste <program>",
+        "pornește un program izolat (inelul 3), fără mandat",
+    ),
+    (
+        "porneste <p> --mandat <ID>",
+        "pornește un agent sub mandatul ID",
+    ),
+    ("procese", "procesele care rulează"),
+    ("proces <PID>", "starea detaliată a unui proces"),
+    ("opreste proces <PID>", "oprește un proces"),
+    ("pauza|reia proces <PID>", "suspendă / reia un proces"),
+    ("Mandate și agenți", ""),
+    ("mandat nou", "creează un mandat (asistent cu întrebări)"),
+    ("mandate", "lista mandatelor"),
+    ("mandat <ID>", "detaliile și permisiunile unui mandat"),
+    ("domenii", "domeniile de acces și cuvintele-cheie"),
+    (
+        "urmareste <ID>",
+        "activitatea unui mandat în timp real (orice tastă: ieșire)",
+    ),
+    (
+        "cereri",
+        "acțiunile care așteaptă aprobarea dvs. (regim standard)",
+    ),
+    ("aproba|respinge <n>", "decide asupra cererii n"),
+    ("jurnal [n]", "ultimele n linii din jurnal"),
+    ("log <text>", "scrie un mesaj în jurnal, prin serviciul log"),
+    (
+        "autonomie",
+        "demonstrație: cum decide un mandat (fără procese)",
+    ),
+    ("Oprire de urgență", ""),
+    ("pauza <ID>", "suspendă toate procesele mandatului"),
+    ("reia <ID>", "reia mandatul suspendat"),
+    (
+        "opreste <ID>",
+        "oprește procesele și retrage toate drepturile mandatului",
+    ),
+    (
+        "rollback <ID>",
+        "revenire (indisponibilă: nu există încă instantanee)",
+    ),
 ];
 
 #[cfg(not(feature = "qemu-exit"))] // doar în imaginea interactivă
@@ -88,8 +123,25 @@ pub fn run() -> ! {
     say!(console::YELLOW, "ajutor");
     say!(console::CYAN, " pentru lista comenzilor.\n");
     let mut history: Vec<String> = Vec::new();
+    // De acum, jurnalul nu mai acoperă textul tastat: rămâne în `jurnal` / `urmareste`.
+    crate::log::set_quiet(true);
+    say!(
+        console::GRAY,
+        "Mesajele agenților merg în jurnal (comenzile jurnal și urmareste); cererile de \
+         aprobare și opririle de urgență apar direct aici.\n"
+    );
+    mark_journal_seen();
     loop {
-        let line = read_line(&history);
+        let new = crate::log::last_seq()
+            .saturating_sub(JOURNAL_SEEN.load(core::sync::atomic::Ordering::Relaxed));
+        if new > 0 {
+            say!(
+                console::GRAY,
+                "  ({new} mesaje noi în jurnal: jurnal · urmareste <ID>)\n"
+            );
+            mark_journal_seen();
+        }
+        let line = read_line(&history, None);
         let line = line.trim();
         if line.is_empty() {
             continue;
@@ -98,6 +150,7 @@ pub fn run() -> ! {
             history.push(String::from(line));
         }
         execute(line);
+        mark_journal_seen();
     }
 }
 
@@ -109,14 +162,32 @@ fn prompt() {
 }
 
 #[cfg(not(feature = "qemu-exit"))] // doar în imaginea interactivă
-fn read_line(history: &[String]) -> String {
-    prompt();
+fn read_line(history: &[String], question: Option<(&str, &str)>) -> String {
+    match question {
+        Some((q, default)) => {
+            say!(console::WHITE, "  {q} ");
+            say!(console::GRAY, "[{default}]");
+            say!(console::WHITE, ": ");
+        }
+        None => prompt(),
+    }
     let mut buf = String::new();
     let mut pos = history.len();
     say!(console::WHITE, "_\x08");
     loop {
+        if crate::log::take_redraw() {
+            match question {
+                Some((q, default)) => {
+                    say!(console::WHITE, "  {q} ");
+                    say!(console::GRAY, "[{default}]");
+                    say!(console::WHITE, ": ");
+                }
+                None => prompt(),
+            }
+            say!(console::WHITE, "{buf}_\x08");
+        }
         let Some(key) = keyboard::poll() else {
-            arch::halt();
+            scheduler::sleep_until(time::uptime_ns() + 10_000_000);
             continue;
         };
         match key {
@@ -163,8 +234,12 @@ pub fn execute(line: &str) -> bool {
     match cmd {
         "ajutor" | "help" => {
             for (c, d) in COMMANDS {
-                say!(console::YELLOW, "  {c:<12}");
-                say!(console::WHITE, "{d}\n");
+                if d.is_empty() {
+                    say!(console::CYAN, " {c}\n");
+                } else {
+                    say!(console::YELLOW, "  {c:<28}");
+                    say!(console::WHITE, "{d}\n");
+                }
             }
         }
         "despre" => {
@@ -236,53 +311,54 @@ pub fn execute(line: &str) -> bool {
                 scheduler::switches()
             );
         }
-        "procese" => {
-            for (id, name) in process::running() {
-                say!(console::YELLOW, "  {id:>3} ");
-                say!(
-                    console::WHITE,
-                    "{name:<18} {} KiB alocați",
-                    process::anon_pages(id) * 4
-                );
-                match process::mandate_of(id) {
-                    Some(m) => say!(console::CYAN, "  sub mandatul {m}\n"),
-                    None => say!(console::GRAY, "  fără mandat\n"),
+        "procese" => admin::processes(),
+        "programe" => {
+            for (label, kind) in [
+                ("fără mandat", process::Launch::Free),
+                ("doar sub mandat (agenți)", process::Launch::NeedsMandate),
+                ("interne (servicii, teste)", process::Launch::Internal),
+            ] {
+                say!(console::CYAN, "  {label}:\n   ");
+                for p in process::program_names() {
+                    if process::launch_policy(p) == Some(kind) {
+                        say!(console::WHITE, " {p}");
+                    }
+                }
+                say!(console::WHITE, "\n");
+            }
+        }
+        "domenii" => {
+            for d in djenner_abi::mandate::Domain::ALL {
+                say!(console::YELLOW, "  {:<10}", d.key());
+                if d.is_protected() {
+                    say!(
+                        console::RED,
+                        "{} (protejat: în niciun mandat)\n",
+                        d.name_ro()
+                    );
+                } else {
+                    say!(console::WHITE, "{}\n", d.name_ro());
                 }
             }
-            for (name, pid, ok) in services::list() {
-                let st = if ok { "rulează" } else { "OPRIT" };
-                say!(console::GRAY, "  serviciul {name} → procesul {pid}: {st}\n");
-            }
         }
-        "programe" => {
-            say!(console::WHITE, "  ");
-            for p in process::program_names() {
-                say!(console::WHITE, "{p} ");
-            }
-            say!(console::WHITE, "\n");
+        "porneste" => report(admin::start(arg).map(|_| ())),
+        "proces" => report(admin::process_detail(arg)),
+        "mandate" => admin::mandates(),
+        "mandat" if arg == "nou" => new_mandate(),
+        "mandat" => report(admin::mandate_detail(arg)),
+        "cereri" => admin::requests(),
+        "aproba" => report(admin::decide(arg, true)),
+        "respinge" => report(admin::decide(arg, false)),
+        "jurnal" => report(admin::journal(arg).map(|_| ())),
+        "urmareste" => watch(arg),
+        "opreste" if arg.starts_with("proces") => {
+            report(admin::kill_process(arg.trim_start_matches("proces")))
         }
-        "mandate" => {
-            let all = mandate::list();
-            if all.is_empty() {
-                say!(console::GRAY, "  niciun mandat acordat\n");
-            }
-            for (id, task, st, procs, used, max) in all {
-                say!(console::YELLOW, "  {id:>3} ");
-                say!(
-                    console::WHITE,
-                    "{:<10} {procs} procese, {used}/{max} acțiuni  ",
-                    st.label_ro()
-                );
-                say!(console::GRAY, "„{task}”\n");
-            }
-        }
-        "pauza" | "reia" | "opreste" | "rollback" => match arg.parse::<u64>() {
-            Ok(id) if mandate::state(id).is_some() => emergency(cmd, id),
-            _ => say!(
-                console::YELLOW,
-                "folosire: {cmd} <număr mandat> (vezi comanda mandate)\n"
-            ),
-        },
+        "pauza" | "reia" if arg.starts_with("proces") => report(admin::pause_process(
+            arg.trim_start_matches("proces"),
+            cmd == "pauza",
+        )),
+        "pauza" | "reia" | "opreste" | "rollback" => report(admin::emergency(cmd, arg)),
         "teste" => {
             let results = tests::results();
             let ok = results.iter().filter(|r| r.2).count();
@@ -337,36 +413,72 @@ pub fn execute(line: &str) -> bool {
     true
 }
 
-/// Comenzile de oprire de urgență: rulează în firul kernelului, deci niciun
-/// agent nu le poate bloca sau ocoli.
-fn emergency(cmd: &str, id: u64) {
-    match cmd {
-        "pauza" => match mandate::pause(id) {
-            Ok(n) => say!(
-                console::YELLOW,
-                "  mandatul {id} suspendat: {n} procese înghețate\n"
-            ),
-            Err(e) => say!(console::RED, "  {}\n", e.description_ro()),
-        },
-        "reia" => match mandate::resume(id) {
-            Ok(n) => say!(console::GREEN, "  mandatul {id} reluat: {n} procese\n"),
-            Err(e) => say!(console::RED, "  {}\n", e.description_ro()),
-        },
-        "opreste" => {
-            let (p, c) = mandate::stop(id, "comanda administratorului");
-            say!(
-                console::YELLOW,
-                "  mandatul {id} oprit: {p} procese terminate, {c} capabilități retrase\n"
-            );
+fn report(r: Result<(), alloc::string::String>) {
+    if let Err(e) = r {
+        say!(console::RED, "  {e}\n");
+    }
+}
+
+#[cfg(not(feature = "qemu-exit"))]
+fn new_mandate() {
+    say!(
+        console::CYAN,
+        "  Mandat nou. Enter = valoarea dintre paranteze; „anuleaza” = renunțare.\n"
+    );
+    let mut ask = |q: &admin::Question| {
+        let ans = read_line(&[], Some((q.text, q.default.as_str())));
+        (ans.trim() != "anuleaza").then_some(ans)
+    };
+    report(admin::new_mandate(&mut ask, true).map(|_| ()));
+}
+
+#[cfg(feature = "qemu-exit")]
+fn new_mandate() {
+    say!(
+        console::GRAY,
+        "  asistentul „mandat nou” este interactiv (testele îl apelează direct)\n"
+    );
+}
+
+#[cfg(not(feature = "qemu-exit"))]
+fn watch(arg: &str) {
+    let Ok(id) = arg.trim().parse::<u64>() else {
+        say!(console::YELLOW, "folosire: urmareste <ID mandat>\n");
+        return;
+    };
+    say!(
+        console::CYAN,
+        "  urmăresc mandatul {id} — apăsați orice tastă pentru a ieși\n"
+    );
+    let mut last = crate::log::last_seq().saturating_sub(40);
+    loop {
+        if let Err(e) = admin::watch_step(id, &mut last) {
+            say!(console::RED, "  {e}\n");
+            return;
         }
-        _ => {
-            let _ = mandate::rollback(id);
-            say!(
-                console::RED,
-                "  ROLLBACK indisponibil: v0.2 nu are încă instantanee ale stării.\n  \
-                 Nu s-a modificat nimic. Folosiți „opreste {id}” pentru a opri agentul.\n"
-            );
+        let end = time::uptime_ns() + 2_000_000_000;
+        while time::uptime_ns() < end {
+            if keyboard::poll().is_some() {
+                say!(console::CYAN, "  urmărire încheiată\n");
+                return;
+            }
+            scheduler::sleep_until(time::uptime_ns() + 10_000_000);
         }
+        let done = crate::mandate::info(id)
+            .is_some_and(|i| i.state == crate::mandate::State::Stopped && i.members.is_empty());
+        if done {
+            let _ = admin::watch_step(id, &mut last);
+            say!(console::CYAN, "  mandatul este oprit; urmărire încheiată\n");
+            return;
+        }
+    }
+}
+
+#[cfg(feature = "qemu-exit")]
+fn watch(arg: &str) {
+    let mut last = 0;
+    if let Ok(id) = arg.trim().parse::<u64>() {
+        report(admin::watch_step(id, &mut last).map(|_| ()));
     }
 }
 

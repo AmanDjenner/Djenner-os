@@ -76,10 +76,12 @@ Le modifică doar administratorul, direct. Motivul: un agent care își poate l�
    * **revenire**: se aplică instantaneele luate înaintea acțiunilor reversibile.
    Agentul nu deține capabilitatea oprirea de urgență, deci nu o poate bloca.
 
-   **Stare în v0.2:** pauza (`pauza <n>`, reluare cu `reia <n>`) și oprirea (`opreste <n>`)
-   funcționează în kernel și sunt testate (MND-K2, ADM-01). Oprirea automată la expirarea
-   duratei e testată în MND-K3. **Revenirea nu este implementată:** nu există încă instantanee,
-   iar `rollback <n>` răspunde explicit că operația este indisponibilă și nu modifică nimic.
+   **Stare în v0.2.1:** pauza (`pauza <n>`, reluare cu `reia <n>`) și oprirea (`opreste <n>`)
+   funcționează în kernel și sunt testate (MND-K2, ADM-01, MND-C3, MND-C4). Expirarea duratei
+   e verificată de paznicul kernelului, chiar și pentru agenți fără syscall-uri (MND-C5).
+   În regim standard, acțiunile ireversibile așteaptă `aproba` / `respinge` din consolă
+   (MND-STD). **Revenirea nu este implementată:** nu există încă instantanee, iar
+   `rollback <n>` răspunde explicit că operația este indisponibilă și nu modifică nimic.
 5. **Reversibilitatea înaintea vitezei.** Când e posibil, Planul de Control ia un instantaneu
    înaintea unei modificări, ca acțiunea să rămână reversibilă.
 
@@ -97,7 +99,9 @@ problema și ce riscuri ar aduce. Extinderea o acordă doar administratorul.
 | Revocarea capabilităților (arbore de derivare) și oprirea unui grup de task-uri | kernel | **gata (v0.2)** — CAP-01, MND-K2 |
 | Mandatul aplicat de kernel: domeniu, acțiuni, durată, memorie, procese, delegare | kernel (`mandate.rs`, `syscall.rs`) | **gata (v0.2)** — MND-K1, MND-K3 |
 | Cote RAM per grup (gata în v0.2); cote CPU | kernel (scheduler, mm) | CPU: v0.3 |
-| Fluxul de aprobare umană (`AskHuman`); în v0.2 aceste cereri sunt refuzate | Plan de Control | v0.5 |
+| Fluxul de aprobare umană (`AskHuman`) în consolă | kernel + consolă | **gata (v0.2.1)** — MND-STD |
+| Mandate create și agenți porniți din consolă | consolă (`docs/CONSOLE.md`) | **gata (v0.2.1)** |
+| Aprobarea din dashboard / Planul de Control | Plan de Control | v0.5 |
 | Prototip de Plan de Control în Python pe host, care folosește aceleași reguli | pista L | v0.2–v0.3 |
 | Jurnal de audit persistent, instantanee/revenire | servicii | v0.3–v0.5 |
 | Plan de Control nativ, mandate în dashboard, butonul de oprire de urgență | v0.5 | v0.5 |

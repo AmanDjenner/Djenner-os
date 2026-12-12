@@ -1,0 +1,130 @@
+# Consola de administrare DJENNER (v0.2.1)
+
+Consola rulează în firul kernelului. Niciun agent sau proces nu o poate apela, bloca sau
+ocoli. Pornire în browser (doar local):
+
+```powershell
+docker compose up -d vm
+# http://localhost:6080/vnc.html?autoconnect=1&resize=scale
+```
+
+La pornire rulează testele interne (40). Mandatele 1–14 din lista `mandate` sunt create de
+aceste teste, iar mandatele dumneavoastră încep de la 15.
+
+## Comenzi
+
+### Sistem
+| Comandă | Ce face |
+|---|---|
+| `ajutor` | lista comenzilor, pe secțiuni |
+| `stare`, `memorie`, `taskuri`, `servicii`, `teste`, `ceas` | starea sistemului |
+| `curata`, `repornire`, `oprire` | ecran, repornire, oprirea VM-ului |
+
+### Procese
+| Comandă | Ce face |
+|---|---|
+| `programe` | programele din imagine, grupate după cine le poate porni |
+| `porneste <program>` | proces izolat în inelul 3, **fără nicio capabilitate** |
+| `porneste <program> --mandat <ID>` | proces sub mandat, cu capabilitățile generate de kernel din mandat |
+| `procese` | procesele care rulează (stare, memorie, mandat) |
+| `proces <PID>` | detalii: stare (și motivul opririi), mandat, părinte, memorie, capabilități, procesor |
+| `opreste proces <PID>` | oprește un proces; serviciile de sistem sunt protejate |
+| `pauza proces <PID>` / `reia proces <PID>` | suspendă / reia un singur proces |
+
+Politica de lansare: programele obișnuite (`hello`, `memtest`, `spin`, `attack_*`, …) pornesc
+și fără mandat. Agenții (`agent_*`) pornesc **doar** sub mandat. Serviciile și programele
+interne ale testelor nu pornesc din consolă. Un program necunoscut politicii este refuzat
+implicit.
+
+### Mandate și agenți
+| Comandă | Ce face |
+|---|---|
+| `mandat nou` | asistent cu întrebări (Enter = valoarea implicită, `anuleaza` = renunțare) |
+| `mandate` | lista mandatelor (stare, regim, procese, acțiuni, timp) |
+| `mandat <ID>` | detaliile și permisiunile acordate, inclusiv capabilitățile generate |
+| `domenii` | domeniile de acces, cuvintele-cheie și domeniile protejate |
+| `urmareste <ID>` | activitatea mandatului în timp real, cu o linie de stare la 2 s (orice tastă: ieșire) |
+| `cereri` | acțiunile ireversibile care așteaptă decizia dumneavoastră (regim standard) |
+| `aproba <n>` / `respinge <n>` | decizia asupra cererii `n` (fără răspuns în 120 s → refuz automat) |
+| `jurnal [n]` | ultimele `n` linii din jurnal (implicit 15) |
+
+### Oprire de urgență
+| Comandă | Ce face |
+|---|---|
+| `pauza <ID>` | suspendă toate procesele mandatului și ale sub-mandatelor |
+| `reia <ID>` | le reia |
+| `opreste <ID>` | retrage toate capabilitățile mandatului, apoi oprește toate procesele lui (ireversibil) |
+| `rollback <ID>` | **indisponibil**: nu există încă instantanee; răspunde explicit și nu modifică nimic |
+
+Expirarea duratei oprește automat mandatul. Verificarea o face „paznicul” kernelului, chiar
+dacă agentul nu mai face niciun syscall.
+
+## Asistentul `mandat nou`
+| Întrebare | Implicit | Note |
+|---|---|---|
+| Numele mandatului | `agent` | max. 32 de caractere |
+| Descrierea sarcinii | — | |
+| Regimul | `standard` | `standard` / `autonom` |
+| Domeniul de acces | `lucru` | cuvinte-cheie separate prin virgulă (vezi `domenii`) |
+| Domenii cu ireversibil pre-autorizat | niciunul | doar în regim autonom; trebuie incluse în domeniu |
+| Limita de acțiuni | 100 | 1–100000 |
+| Durata | 600 s | `600`, `10m`, `1h`; max. 24 h |
+| Limita de memorie | 16 MiB | 1–128 MiB |
+| Numărul maxim de procese | 2 | 1–16 |
+| Delegare către sub-agenți | `nu` | `da` adaugă domeniul „alți agenți” |
+
+Kernelul validează mandatul (domeniile protejate sunt refuzate, limitele trebuie să fie în
+intervale, ireversibilul trebuie inclus în domeniu) și îi dă un identificator unic.
+Capabilitățile generate pentru fiecare proces pornit sub mandat sunt:
+1. directorul de servicii (conectarea e permisă doar la serviciile din domeniu);
+2. fabrica de procese, doar cu delegare;
+3. statisticile sistemului, doar cu domeniul „servicii”.
+
+## Exemple
+
+**Agent de durată, pauză, reluare, oprire:**
+```text
+djenner> mandat nou
+  Numele mandatului [agent]: demo
+  Descrierea sarcinii [...]: agent demonstrativ
+  Regimul (standard / autonom) [standard]: autonom
+  Domeniul de acces [lucru]: lucru
+  Domenii unde acțiunile ireversibile sunt pre-autorizate [-]:
+  Limita de acțiuni [100]: 200
+  Durata mandatului [600s]: 10m
+  Limita de memorie (MiB) [16]: 8
+  Numărul maxim de procese [2]: 3
+  Permiteți delegarea către sub-agenți? (da / nu) [nu]: da
+  mandatul 15 a fost creat și validat de kernel
+djenner> porneste agent_demo --mandat 15
+djenner> urmareste 15        (orice tastă pentru ieșire)
+djenner> pauza 15
+djenner> procese             (agent_demo și agent_ajutor: suspendat)
+djenner> reia 15
+djenner> opreste 15          (2 procese terminate, capabilitățile retrase)
+```
+![Agent sub mandat, urmărit și suspendat](img/djenner-mandat.png)
+
+**Regim standard: confirmarea acțiunilor ireversibile:**
+```text
+djenner> mandat nou          (regim standard, domeniu lucru, 4 procese, delegare da)
+djenner> porneste agent_standard --mandat 16
+  CERERE DE APROBARE #3 — ... vrea: oprirea procesului copil 52 „agent_spin” ...
+djenner> aproba 3            (sub-agentul este oprit)
+  CERERE DE APROBARE #4 — ...
+djenner> respinge 4          (sub-agentul rămâne; agentul își continuă sarcina)
+```
+![Cereri de aprobare în regim standard](img/djenner-aprobare.png)
+
+**Regim autonom:** `porneste agent_autonom --mandat <ID>`, cu un mandat autonom: domeniu
+`lucru`, ireversibil pre-autorizat în `agenti`, memorie 4 MiB, delegare `da`.
+- Agentul execută fără aprobări, inclusiv acțiunea ireversibilă pre-autorizată.
+- Când kernelul îi refuză 8 MiB, încearcă mai puțin și lucrează cu 4 MiB.
+- Când nu are acces la serviciul `monitor` și nu găsește alternativă, scrie un **raport de
+  blocaj** în română (vezi `jurnal`).
+
+## Ce apare pe ecran
+În consola interactivă, mesajele obișnuite ale agenților merg doar în jurnal (și pe portul
+serial), ca să nu acopere textul tastat. Le vedeți cu `jurnal` și `urmareste`, iar înaintea
+promptului apare o notă cu numărul de mesaje noi. Pe ecran apar direct doar cererile de
+aprobare, opririle de urgență și erorile.

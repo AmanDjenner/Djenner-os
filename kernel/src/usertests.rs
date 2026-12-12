@@ -21,7 +21,7 @@ fn relax() {
     scheduler::yield_now();
 }
 
-fn sleep_ms(ms: u64) {
+pub(crate) fn sleep_ms(ms: u64) {
     let end = time::uptime_ns() + ms * 1_000_000;
     while time::uptime_ns() < end {
         relax();
@@ -29,7 +29,7 @@ fn sleep_ms(ms: u64) {
 }
 
 /// Așteaptă terminarea procesului (max. `ms`).
-fn wait(pid: u64, ms: u64) -> Option<Status> {
+pub(crate) fn wait(pid: u64, ms: u64) -> Option<Status> {
     let end = time::uptime_ns() + ms * 1_000_000;
     loop {
         match process::status(pid) {
@@ -44,7 +44,7 @@ fn wait(pid: u64, ms: u64) -> Option<Status> {
 }
 
 /// Așteaptă ca schedulerul să elibereze resursele task-ului (stivă, PML4).
-fn wait_reaped(pid: u64) {
+pub(crate) fn wait_reaped(pid: u64) {
     let end = time::uptime_ns() + 2_000_000_000;
     while scheduler::state(pid).is_some() && time::uptime_ns() < end {
         relax();

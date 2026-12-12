@@ -14,7 +14,12 @@ djenner_rt::entry!(main);
 const LOG_WRITE: u32 = label::SERVICE_BASE + 1;
 
 fn main() -> i64 {
-    let Ok((m, u)) = djenner_rt::mandate_query() else {
+    let Ok(djenner_rt::MandateInfo {
+        mandate: m,
+        usage: u,
+        ..
+    }) = djenner_rt::mandate_query()
+    else {
         return 1;
     };
     djenner_rt::logf!(

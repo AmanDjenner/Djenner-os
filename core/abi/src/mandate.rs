@@ -63,6 +63,49 @@ pub enum Domain {
 }
 
 impl Domain {
+    /// Toate domeniile, în ordinea valorilor.
+    pub const ALL: [Domain; 14] = [
+        Self::Workspace,
+        Self::SystemFiles,
+        Self::Packages,
+        Self::Services,
+        Self::LocalNetwork,
+        Self::Internet,
+        Self::Publish,
+        Self::Agents,
+        Self::Secrets,
+        Self::KernelAndBoot,
+        Self::Disks,
+        Self::SecurityPolicy,
+        Self::AuditLog,
+        Self::EmergencyStop,
+    ];
+
+    /// Cuvântul-cheie folosit în consola de administrare (fără diacritice).
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Workspace => "lucru",
+            Self::SystemFiles => "sistem",
+            Self::Packages => "instalare",
+            Self::Services => "servicii",
+            Self::LocalNetwork => "retea",
+            Self::Internet => "internet",
+            Self::Publish => "publicare",
+            Self::Agents => "agenti",
+            Self::Secrets => "secrete",
+            Self::KernelAndBoot => "kernel",
+            Self::Disks => "discuri",
+            Self::SecurityPolicy => "politici",
+            Self::AuditLog => "audit",
+            Self::EmergencyStop => "oprire",
+        }
+    }
+
+    /// Domeniul cu cuvântul-cheie dat.
+    pub fn from_key(key: &str) -> Option<Domain> {
+        Self::ALL.iter().copied().find(|d| d.key() == key)
+    }
+
     /// Domeniile pe care niciun mandat nu le poate include: le schimbă doar
     /// administratorul, direct, nu printr-un agent.
     pub const fn is_protected(self) -> bool {
@@ -282,6 +325,13 @@ impl Mandate {
 
     /// Mărimea formei binare (little-endian), folosită de syscall-uri.
     pub const ENCODED_SIZE: usize = 32;
+
+    /// Mărimea răspunsului `MandateQuery`: mandatul, consumul (actions u32 @32,
+    /// elapsed_s u64 @36, memory_mib u32 @44, processes u32 @48) și indicatorii (u32 @52).
+    pub const QUERY_SIZE: usize = Self::ENCODED_SIZE + 24;
+
+    /// Indicator `MandateQuery`: administratorul a permis delegarea (sub-agenți).
+    pub const FLAG_DELEGATION: u32 = 1;
 
     /// Forma binară: mode, scope, irreversible, max_actions (u32), max_duration_s (u64),
     /// max_memory_mib, max_processes (u32).
@@ -633,5 +683,18 @@ mod tests {
         ] {
             assert!(!r.description_ro().is_empty());
         }
+    }
+
+    #[test]
+    fn domeniile_au_chei_unice_si_complete() {
+        let mut all = Scope::EMPTY;
+        for (i, d) in Domain::ALL.iter().enumerate() {
+            assert_eq!(Domain::from_key(d.key()), Some(*d));
+            assert!(Domain::ALL[i + 1..].iter().all(|o| o.key() != d.key()));
+            all = Scope(all.bits() | Scope::of(&[*d]).bits());
+        }
+        assert_eq!(Scope::from_bits(all.bits()), Some(all));
+        assert_eq!(all.bits(), 0x1FF | (0x1F << 16));
+        assert_eq!(Domain::from_key("nimic"), None);
     }
 }

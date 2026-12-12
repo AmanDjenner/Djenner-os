@@ -9,7 +9,7 @@
 
 `scripts/check.ps1` și `scripts/check.sh` rulează T1, T2 și T4 (inclusiv fmt/clippy/build pentru programele din `user/`).
 
-La v0.2: **28 de teste T3** trec la fiecare pornire în QEMU (`docker compose run --rm qemu`), iar IMG-01 le rulează și din ISO.
+La v0.2.1: **40 de teste T3** trec la fiecare pornire în QEMU (`docker compose run --rm qemu`), iar IMG-01 le rulează și din ISO.
 
 ## Testele în QEMU (T3)
 * Kernelul compilat cu feature-ul `qemu-test` rulează testele interne și scrie pe portul de
@@ -23,7 +23,7 @@ La v0.2: **28 de teste T3** trec la fiecare pornire în QEMU (`docker compose ru
 
 | ID | Componentă | Test | Nivel | Stare |
 |---|---|---|---|---|
-| ABI-01…26 | `core/abi` | Round-trip-uri, limite, invarianți, layout stabil, numerele syscall-urilor v0.2, `SystemStats` | T1 | **trec** (cu MND: 36/36) |
+| ABI-01…27 | `core/abi` | Round-trip-uri, limite, invarianți, layout stabil, numerele syscall-urilor (inclusiv `ProcessTerminate`), `SystemStats`, cuvintele-cheie ale domeniilor | T1 | **trec** (cu MND: 37/37) |
 | MND-01…10 | `core/abi::mandate` | Mod Standard/Autonom: execuție în mandat, refuz în afara lui, domenii protejate, limite (inclusiv memorie și procese), oprire de urgență, delegare doar descrescătoare, forma binară | T1 | **trec (10/10)** |
 | ELF-01…05 | `core/elf` | Validarea executabilelor ELF64 (semnătură, arhitectură, limite segmente) | T1 | **trec (5/5)** |
 | ABI-NS | `core/abi` | Compilare `x86_64-unknown-none` și `x86_64-unknown-uefi` | T2 | **trece** |
@@ -60,6 +60,19 @@ La v0.2: **28 de teste T3** trec la fiecare pornire în QEMU (`docker compose ru
 | MND-K3 | mandate | Mandat de 1 s: kernelul oprește automat agentul la expirare | T3 | **trece** |
 | ADM-01 | consolă | `procese`, `programe`, `mandate`, `pauza`, `reia`, `rollback` (fără efect), `opreste` | T3 | **trece** |
 | SVC-02 | servicii (negativ) | Serviciul `crashy` cade la o cerere: e oprit singur, clientul primește `ChannelClosed`, `log`/`monitor` răspund în continuare | T3 | **trece** |
+| LOG-01 | jurnal | Buffer circular; în modul liniștit doar anunțurile ajung pe ecran; `jurnal 3` afișează 3 linii | T3 | **trece** |
+| MND-C1 | consolă | `mandat nou`: 10 întrebări cu valori implicite, mandat creat exact după răspunsuri, delegarea adaugă „alți agenți”, capabilitățile generate corecte | T3 | **trece** |
+| MND-C2 | consolă (negativ) | Domeniu protejat, 0 acțiuni, regim necunoscut, ireversibil în afara domeniului, memorie peste limită, domeniu necunoscut, anulare → refuz cu explicație; niciun mandat creat | T3 | **trece** |
+| PRC-02 | consolă | `porneste hello` fără mandat (fără capabilități); program inexistent, serviciu, agent fără mandat, mandat inexistent, argumente greșite → refuzate | T3 | **trece** |
+| PRC-03 | consolă | `porneste ... --mandat`: mandatul e atașat la creare, exact capabilitățile generate (director + statistici, fără fabrică); limita de procese aplicată | T3 | **trece** |
+| MND-STD | regim standard | `agent_standard`: reversibil executat, serviciu din afara mandatului refuzat, oprirea sub-agentului așteaptă: aprobată → executată, respinsă → neexecutată; o cerere decisă nu poate fi decisă din nou | T3 | **trece** |
+| MND-AUT | regim autonom | `agent_autonom`: zero cereri de aprobare, ireversibil pre-autorizat executat, alternativă la limita de memorie (4096 KiB), raport de blocaj în română | T3 | **trece** |
+| MND-C3 | oprire de urgență | `pauza`/`reia` pe mandat (agent + sub-agent: fără procesor 1,5 s, apoi reluați) și pe un singur proces; `urmareste` găsește activitatea | T3 | **trece** |
+| MND-C4 | oprire de urgență | `opreste <ID>`: agentul și sub-agentul opriți, zero capabilități rămase, pornirea sub mandatul oprit refuzată | T3 | **trece** |
+| CAP-02 | capabilități | `opreste proces <PID>`: capabilitățile procesului retrase, restul mandatului continuă; serviciul `log` nu poate fi oprit din consolă | T3 | **trece** |
+| MND-C5 | mandate | Mandat de 1 s cu `spin` (fără syscall-uri): oprit de paznicul kernelului; pornirea ulterioară refuzată | T3 | **trece** |
+| SEC-01 | securitate | `agent_ostil`: fără fabrică nu creează procese, drepturile nu cresc, monitorul refuzat, 71 de numere de syscall inexistente → `Unsupported`, mandatul neschimbat, linia falsă din jurnal poartă numele agentului, citirea kernelului → oprit | T3 | **trece** |
+| CON-03 | consolă | Demonstrație manuală în VM (tastare prin monitorul QEMU): `mandat nou` → `porneste agent_demo` → `urmareste` → `pauza`/`reia` → `opreste`; regim standard cu `aproba`/`respinge` | manual | **trece** (2026-12-12, capturi în docs/img) |
 | CON-02 | consolă | Tastare reală prin VNC/monitor QEMU (`sendkey`) → răspuns pe ecran | manual | **trece** (2026-12-12) |
 
 Testele cu starea „definit” nu există încă în cod. Nu se marchează ca trecute până nu rulează.

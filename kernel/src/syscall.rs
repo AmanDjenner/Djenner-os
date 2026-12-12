@@ -8,7 +8,7 @@
 
 use crate::interrupts::InterruptFrame;
 use crate::scheduler::{self, TaskId};
-use crate::{cap, gdt, ipc, mandate, memory, process, services, time};
+use crate::{cap, gdt, ipc, klog, mandate, memory, process, services, time};
 use core::arch::{asm, global_asm};
 use core::sync::atomic::{AtomicU64, Ordering};
 use djenner_abi::cap::{Handle, ObjectKind, Rights, service_object, task_object};
@@ -205,12 +205,9 @@ fn handle(pid: TaskId, call: Syscall, a: [u64; 6]) -> Result<u64, ErrorCode> {
         }
         Syscall::Sleep => {
             let deadline = time::uptime_ns().saturating_add(a[0].min(60_000_000_000));
+            // Procesul este blocat (nu ocupă procesorul) și trezit de timer.
             while time::uptime_ns() < deadline {
-                // Întreruperile sunt oprite în syscall; le pornim doar cât așteptăm,
-                // ca timerul să poată preda procesorul altor task-uri.
-                crate::arch::enable_interrupts();
-                crate::arch::halt();
-                crate::arch::disable_interrupts();
+                scheduler::sleep_until(deadline);
             }
             Ok(0)
         }
@@ -364,6 +361,29 @@ fn handle(pid: TaskId, call: Syscall, a: [u64; 6]) -> Result<u64, ErrorCode> {
                 core::str::from_utf8(&name[..nlen]).map_err(|_| ErrorCode::InvalidArgument)?;
             let (handles, ncaps) = read_handles(pml4, a[3], a[4])?;
             let parent_mandate = process::mandate_of(pid);
+            if let Some(m) = parent_mandate {
+                // Sub mandat: doar dacă administratorul a permis delegarea și doar
+                // programe care pot rula sub mandat (nu servicii sau programe interne).
+                if !mandate::delegation_allowed(m) {
+                    klog!(
+                        Warn,
+                        Services,
+                        "mandat {m} · proces {pid}: pornirea procesului „{name}” refuzată — \
+                         delegarea nu este permisă în acest mandat"
+                    );
+                    return Err(ErrorCode::PermissionDenied);
+                }
+                if process::launch_policy(name).ok_or(ErrorCode::NotFound)?
+                    == process::Launch::Internal
+                {
+                    klog!(
+                        Warn,
+                        Services,
+                        "mandat {m} · proces {pid}: „{name}” este un program intern; refuzat"
+                    );
+                    return Err(ErrorCode::PermissionDenied);
+                }
+            }
             let child_mandate = if a[5] != 0 {
                 let (enc, _) = read_user::<{ Mandate::ENCODED_SIZE }>(
                     pml4,
@@ -398,12 +418,44 @@ fn handle(pid: TaskId, call: Syscall, a: [u64; 6]) -> Result<u64, ErrorCode> {
                 moved.push(cap::remove(*h)?);
             }
             let child = process::spawn(name, moved, child_mandate)?;
+            process::set_parent(child, pid);
             let th = cap::insert(cap::Cap::new(
                 ObjectKind::Task,
                 child,
                 Rights::READ | Rights::MANAGE,
             ));
             Ok(u64::from(th.raw()))
+        }
+        Syscall::ProcessTerminate => {
+            let c = cap::check(handle_arg(a[0])?, ObjectKind::Task, Rights::MANAGE)?;
+            if c.object == task_object::FACTORY {
+                return Err(ErrorCode::InvalidHandle);
+            }
+            let child = c.object;
+            if process::status(child) != Some(process::Status::Running) {
+                return Err(ErrorCode::NotFound);
+            }
+            let what = alloc::format!(
+                "oprirea procesului copil {child} „{}”",
+                process::name_of(child).unwrap_or("?")
+            );
+            check_mandate(
+                pid,
+                Action {
+                    domain: Domain::Agents,
+                    risk: Risk::Irreversible,
+                },
+                &what,
+            )?;
+            // Aprobarea poate dura: copilul s-ar fi putut încheia între timp.
+            if process::status(child) != Some(process::Status::Running) {
+                return Err(ErrorCode::NotFound);
+            }
+            process::terminate(
+                child,
+                process::Status::Killed(alloc::format!("oprit de procesul părinte {pid}")),
+            );
+            Ok(0)
         }
         Syscall::ServiceConnect => {
             let dir = cap::check(handle_arg(a[0])?, ObjectKind::Service, Rights::READ)?;

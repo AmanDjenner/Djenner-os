@@ -56,6 +56,10 @@ pub enum Syscall {
     /// `mandate_ptr` = 0 moștenește mandatul părintelui, altfel un sub-mandat
     /// codat cu `Mandate::encode`. Retur în `rdx`: handle `Task` către copil.
     ProcessCreate = 0x40,
+    /// Oprește un proces copil. `(task_handle)` — cere `MANAGE` pe handle-ul `Task`
+    /// primit de la `ProcessCreate`. Acțiune **ireversibilă** în domeniul „alți agenți”:
+    /// sub mandat, în regim standard cere aprobarea administratorului.
+    ProcessTerminate = 0x41,
 
     /// Retrage toate capabilitățile derivate din handle (handle-ul rămâne). `(handle)`.
     HandleRevoke = 0x23,
@@ -73,7 +77,7 @@ pub enum Syscall {
 
 impl Syscall {
     /// Toate syscall-urile definite.
-    pub const ALL: [Syscall; 19] = [
+    pub const ALL: [Syscall; 20] = [
         Self::Log,
         Self::Yield,
         Self::Exit,
@@ -89,6 +93,7 @@ impl Syscall {
         Self::MemoryMap,
         Self::MemoryUnmap,
         Self::ProcessCreate,
+        Self::ProcessTerminate,
         Self::HandleRevoke,
         Self::ServiceConnect,
         Self::SystemInfo,
@@ -119,6 +124,7 @@ impl Syscall {
             0x30 => Self::MemoryMap,
             0x31 => Self::MemoryUnmap,
             0x40 => Self::ProcessCreate,
+            0x41 => Self::ProcessTerminate,
             0x23 => Self::HandleRevoke,
             0x50 => Self::ServiceConnect,
             0x51 => Self::SystemInfo,
@@ -144,7 +150,7 @@ mod tests {
 
     #[test]
     fn numerele_necunoscute_sunt_respinse() {
-        for n in [0x05, 0x0f, 0x14, 0x24, 0x32, 0x41, 0x52, 0x61, u64::MAX] {
+        for n in [0x05, 0x0f, 0x14, 0x24, 0x32, 0x42, 0x52, 0x61, u64::MAX] {
             assert_eq!(Syscall::from_number(n), None);
         }
     }

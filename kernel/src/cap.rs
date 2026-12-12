@@ -221,6 +221,24 @@ pub fn revoke_mandate(m: u64) -> usize {
     release_all(removed)
 }
 
+/// Câte capabilități deține task-ul.
+pub fn count_in(task: TaskId) -> usize {
+    SPACES
+        .lock()
+        .get(&task)
+        .map_or(0, |s| s.iter().flatten().count())
+}
+
+/// Câte capabilități (în toate spațiile) poartă mandatul `m`.
+pub fn count_mandate(m: u64) -> usize {
+    SPACES
+        .lock()
+        .values()
+        .flat_map(|s| s.iter().flatten())
+        .filter(|c| c.mandate == m)
+        .count()
+}
+
 /// Golește spațiul unui task (la terminarea lui), eliberând obiectele.
 pub fn destroy_space(task: TaskId) -> usize {
     let caps: Vec<Cap> = SPACES

@@ -57,4 +57,7 @@ sistem de fișiere (v0.3). Comanda `programe` din consolă le listează.
 | `attack_*` | teste: acces neautorizat (kernel, memorie fizică, `cli`, scriere în cod) |
 | `parent`, `echo_server`, `echo_client`, `revoke_test`, `holder` | teste: procese, IPC, revocare |
 | `agent`, `agent_spin` | teste: mandate și oprire de urgență |
+| `agent_demo`, `agent_ajutor` | agent de durată și sub-agentul lui, pentru test manual (`porneste agent_demo --mandat <ID>`) |
+| `agent_standard`, `agent_autonom` | demonstrația regimurilor Standard (aprobări) și Autonom (alternative, raport de blocaj) |
+| `agent_ostil` | test de securitate: încearcă să-și lărgească drepturile și să ajungă la kernel |
 | `crashy`, `spin` | teste: serviciu defect, buclă infinită |

@@ -27,7 +27,7 @@ definită aici** (și, unde e binară, în `core/abi`).
   La eșec, se oprește cu mesaj pe serial.
 
 ## I2 — Syscall
-Specificația completă (registre, cele 19 apeluri, verificări, formate):
+Specificația completă (registre, cele 20 de apeluri, verificări, formate):
 [docs/kernel/SYSCALLS.md](kernel/SYSCALLS.md). Reguli: orice pointer primit este
 verificat că aparține spațiului utilizator al apelantului; orice handle este verificat în
 tabelul apelantului; numerele necunoscute întorc `Unsupported`.

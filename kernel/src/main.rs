@@ -13,6 +13,7 @@ mod apic;
 mod arch;
 mod cap;
 mod console;
+mod consoletests;
 mod gdt;
 mod interrupts;
 mod ipc;
@@ -109,6 +110,14 @@ pub extern "sysv64" fn kernel_entry(info: *const BootInfo) -> ! {
     scheduler::init();
     apic::init();
     arch::enable_interrupts();
+    if let Err(e) = mandate::start_watchdog() {
+        klog!(
+            Error,
+            Services,
+            "paznicul mandatelor nu a pornit: {}",
+            e.description_ro()
+        );
+    }
     if let Err(e) = services::start() {
         panic!("serviciile nu au pornit: {}", e.description_ro());
     }
@@ -122,7 +131,7 @@ pub extern "sysv64" fn kernel_entry(info: *const BootInfo) -> ! {
         info.framebuffer.height
     );
 
-    let ok = tests::run_all(info, &[TESTS, usertests::TESTS]);
+    let ok = tests::run_all(info, &[TESTS, usertests::TESTS, consoletests::TESTS]);
     finish(ok)
 }
 

@@ -4,11 +4,15 @@ Sistem de operare nou, independent de Linux și Windows, proiectat pentru inteli
 microkernel propriu în Rust pentru x86-64, securitate prin capabilități și AI ca serviciu de
 sistem controlat (fără GPU obligatoriu), administrat în limba română.
 
-> **Stare: v0.2 încheiat în QEMU.** Bootloader UEFI propriu și microkernel cu procese
-> izolate în inelul 3 (SMEP/SMAP), un ABI de 19 syscall-uri, IPC cu capabilități mutate în
+> **Stare: v0.2.1 încheiat în QEMU.** Din consolă puteți crea un mandat, porni un agent sub
+> el, urmări activitatea lui, aproba sau respinge acțiunile ireversibile și opri tot grupul
+> ([docs/CONSOLE.md](docs/CONSOLE.md)).
+>
+> **v0.2:** Bootloader UEFI propriu și microkernel cu procese
+> izolate în inelul 3 (SMEP/SMAP), un ABI de 20 de syscall-uri, IPC cu capabilități mutate în
 > mesaje și revocare pe arbore. Serviciile `log` și `monitor` rulează în spațiul utilizator.
 > Mandatele agenților sunt aplicate de kernel și există oprire de urgență (pauză, oprire).
-> 28 de teste interne trec la fiecare pornire. Încă lipsesc: revenirea (rollback), repornirea
+> 40 de teste interne trec la fiecare pornire. Încă lipsesc: revenirea (rollback), repornirea
 > automată a serviciilor și orice model AI care rulează efectiv. Sistemul nu a fost testat pe
 > hardware real sau în Proxmox.
 
@@ -27,6 +31,7 @@ sistem controlat (fără GPU obligatoriu), administrat în limba română.
 | [docs/kernel/SYSCALLS.md](docs/kernel/SYSCALLS.md) | ABI-ul syscall-urilor |
 | [docs/kernel/USERSPACE.md](docs/kernel/USERSPACE.md) | Procese, izolare, servicii în spațiul utilizator |
 | [CHANGELOG.md](CHANGELOG.md) | Ce s-a schimbat în fiecare versiune |
+| [docs/CONSOLE.md](docs/CONSOLE.md) | Consola de administrare: comenzi, mandate, agenți, exemple |
 | [docs/adr/](docs/adr/) | Deciziile arhitecturale |
 | [ai/protocol/DACP.md](ai/protocol/DACP.md) | Protocolul de comunicare între agenți |
 | [docs/AUTONOMY.md](docs/AUTONOMY.md) | Mod Standard / Mod Autonom: mandate, domenii protejate, oprire de urgență |
@@ -43,8 +48,16 @@ browser la http://localhost:6080/vnc.html?autoconnect=1&resize=scale (doar local
 ```powershell
 docker compose up -d vm
 ```
-Comenzi: `ajutor`, `stare`, `taskuri`, `procese`, `programe`, `servicii`, `mandate`,
-`pauza <n>`, `reia <n>`, `opreste <n>`, `rollback <n>`, `autonomie`, `teste`, `log <text>`, `oprire`.
+Un agent sub mandat, în patru comenzi:
+```text
+djenner> mandat nou                         (asistent cu întrebări; primiți un ID, ex. 15)
+djenner> porneste agent_demo --mandat 15    (agentul pornește izolat, în inelul 3)
+djenner> urmareste 15                       (activitatea în timp real; orice tastă: ieșire)
+djenner> pauza 15 · reia 15 · opreste 15    (oprirea de urgență)
+```
+Toate comenzile, cu exemple: [docs/CONSOLE.md](docs/CONSOLE.md) (`ajutor` în consolă).
+
+![Agent sub mandat în consola DJENNER](docs/img/djenner-mandat.png)
 
 ![Consola DJENNER](docs/img/djenner-consola.png)
 

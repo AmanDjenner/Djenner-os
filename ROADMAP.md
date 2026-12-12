@@ -59,6 +59,20 @@ publică în `docs/benchmarks/` doar după măsurare.
 | U9 | Oprire de urgență | PAUSE/reluare, STOP cu retragerea drepturilor (MND-K2); din consolă (ADM-01) | gata — **ROLLBACK neimplementat** (răspunde `Unsupported`) |
 | U10 | Fundația AI | Agenții sunt procese obișnuite sub mandat; niciun model AI nu rulează încă | doar fundația; runtime-ul AI vine în v0.4 |
 
+## v0.2.1 — Administrarea agenților din consolă (încheiat în QEMU, 2026-12-12)
+
+| Obiectiv | Test | Stare |
+|---|---|---|
+| `mandat nou`: asistent, validare în kernel, ID unic, permisiuni afișate | MND-C1, MND-C2 | gata |
+| `porneste <program> [--mandat <ID>]`: politică de lansare, capabilități generate din mandat | PRC-02, PRC-03 | gata |
+| `procese`, `proces`, `opreste proces`, `pauza/reia proces`, `mandate`, `mandat`, `urmareste`, `jurnal` | MND-C3, CAP-02, LOG-01 | gata |
+| Regim standard: confirmarea acțiunilor ireversibile (`cereri`, `aproba`, `respinge`) | MND-STD | gata — acțiunea reală: oprirea unui sub-agent (`ProcessTerminate`) |
+| Regim autonom: fără aprobări, alternative, raport de blocaj | MND-AUT | gata |
+| Oprire și expirare (paznicul kernelului) | MND-C4, MND-C5 | gata |
+| Agent ostil | SEC-01 | gata |
+| Agent de durată pentru test manual (`agent_demo` + `agent_ajutor`) | demonstrație manuală în VM | gata |
+| ROLLBACK | — | **neimplementat** (fără instantanee) |
+
 ## v0.3 — Stocare și rețea
 Driver virtio-blk + sistem de fișiere simplu; virtio-net + stivă TCP/IP minimală; drivere în
 user space. PostgreSQL pe host pentru metadatele Planului de Control.
