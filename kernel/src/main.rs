@@ -22,6 +22,7 @@ mod pit;
 mod qemu;
 mod scheduler;
 mod serial;
+mod services;
 mod sync;
 mod tests;
 mod time;
@@ -94,6 +95,9 @@ pub extern "sysv64" fn kernel_entry(info: *const BootInfo) -> ! {
     scheduler::init();
     apic::init();
     arch::enable_interrupts();
+    if let Err(e) = services::start() {
+        panic!("serviciile nu au pornit: {}", e.description_ro());
+    }
     klog!(
         Info,
         Boot,
@@ -487,6 +491,43 @@ static TESTS: &[Test] = &[
             }
             if cap::get(a) != Err(ErrorCode::InvalidHandle) {
                 return Err("handle-ul închis este încă valid");
+            }
+            Ok(())
+        },
+    },
+    Test {
+        id: "SVC-01",
+        name: "serviciile log și monitor răspund prin IPC la PING și STATUS",
+        run: |_| {
+            use djenner_abi::ipc::{MessageFlags, label};
+            for name in ["log", "monitor"] {
+                let h = services::connect(name).map_err(|_| "serviciu negăsit")?;
+                let (m, text) = services::call(h, label::PING, &[]).map_err(|_| "PING a eșuat")?;
+                if !m.flags.contains(MessageFlags::REPLY) || text != "pong" {
+                    return Err("răspuns PING greșit");
+                }
+                let (m, text) =
+                    services::call(h, label::STATUS, &[]).map_err(|_| "STATUS a eșuat")?;
+                if m.flags.contains(MessageFlags::ERROR) || !text.starts_with(name) {
+                    return Err("răspuns STATUS greșit");
+                }
+                klog!(Info, Services, "STATUS {name}: {text}");
+                let (m, _) = services::call(h, 0xFFFF, &[]).map_err(|_| "cerere necunoscută")?;
+                if !m.flags.contains(MessageFlags::ERROR) {
+                    return Err("eticheta necunoscută nu a fost refuzată");
+                }
+                ipc::close(h).map_err(|_| "close")?;
+            }
+            let h = services::connect("log").map_err(|_| "log negăsit")?;
+            let (m, text) = services::call(
+                h,
+                services::LOG_WRITE,
+                "salut de la testul SVC-01".as_bytes(),
+            )
+            .map_err(|_| "LOG_WRITE a eșuat")?;
+            ipc::close(h).map_err(|_| "close")?;
+            if m.flags.contains(MessageFlags::ERROR) || !text.starts_with("scris") {
+                return Err("log nu a confirmat scrierea");
             }
             Ok(())
         },

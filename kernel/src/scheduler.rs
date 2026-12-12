@@ -31,9 +31,19 @@ pub enum State {
     Dead,
 }
 
+impl State {
+    pub fn label_ro(self) -> &'static str {
+        match self {
+            State::Ready => "pregătit",
+            State::Running => "rulează",
+            State::Blocked => "blocat",
+            State::Dead => "terminat",
+        }
+    }
+}
+
 struct Task {
     id: TaskId,
-    #[allow(dead_code)] // citit de serviciul `monitor` (M8)
     name: &'static str,
     state: State,
     /// Adresa `InterruptFrame`-ului salvat (valid când task-ul nu rulează).
@@ -79,6 +89,16 @@ pub fn init() {
 /// Cere o replanificare la ieșirea din întreruperea curentă (apelat de timer).
 pub fn on_tick() {
     NEED_RESCHED.store(true, Ordering::Relaxed);
+}
+
+/// Lista task-urilor: (id, nume, stare).
+pub fn list() -> Vec<(TaskId, &'static str, State)> {
+    SCHED
+        .lock()
+        .tasks
+        .iter()
+        .map(|t| (t.id, t.name, t.state))
+        .collect()
 }
 
 /// Câte comutări de context au avut loc.
