@@ -17,6 +17,7 @@ bench = false
 
 [dependencies]
 djenner-abi = { path = "../core/abi" }
+djenner-elf = { path = "../core/elf" }
 
 [features]
 # Doar pentru QEMU: la final scrie în portul isa-debug-exit (0xF4) ca să închidă

@@ -15,13 +15,25 @@ BdsDxe: starting Boot0002 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x
 [0m[37m[40m  Procesor       : [1m[37m[40mQEMU TCG CPU version 2.5+
 [0m[37m[40m  AI pe CPU      : [1m[37m[40mSSE2 da | AVX2 da | AVX-512 nu
 [0m[37m[40m  Harta memoriei : [1m[37m[40m123 descriptori UEFI -> 27 regiuni DJENNER [1m[32m[40m[VALIDA]
-[0m[37m[40m    - libera                [1m[37m[40m   209 MiB  (8 regiuni, 53657 pagini)
-[0m[37m[40m    - boot (recuperabila)   [1m[37m[40m    39 MiB  (9 regiuni, 10229 pagini)
+[0m[37m[40m    - libera                [1m[37m[40m   209 MiB  (8 regiuni, 53655 pagini)
+[0m[37m[40m    - boot (recuperabila)   [1m[37m[40m    39 MiB  (9 regiuni, 10231 pagini)
 [0m[37m[40m    - ACPI recuperabila     [1m[37m[40m     0 MiB  (1 regiuni, 18 pagini)
 [0m[37m[40m    - ACPI NVS              [1m[37m[40m     1 MiB  (4 regiuni, 506 pagini)
 [0m[37m[40m    - rezervata             [1m[37m[40m   264 MiB  (5 regiuni, 67590 pagini)
 [0m[37m[40m  ACPI RSDP      : [1m[37m[40m0xf77d014
 [0m[37m[40m  ----------------------------------------------------------------------
 [1m[32m[40m  [ OK ] [1m[37m[40mBootloaderul DJENNER ruleaza direct pe firmware, fara Windows/Linux.
-[1m[33m[40m  [ .. ] Kernelul DJENNER urmeaza in etapa M2.
-[0m[37m[40m
+[1m[32m[40m  [ OK ] [1m[37m[40mKernel incarcat: 28 KiB la 0xde71000, intrare 0xffffffff80000000
+  [ .. ] Predau controlul kernelului DJENNER...
+boot: BootInfo predat, salt in kernel
+[    0.050046] INFO     boot: DJENNER OS v0.1.0 — kernelul a pornit
+[    0.066146] INFO     boot: DJENNER OS v0.1.0 — kernelul a pornit (consola grafică activă)
+[    0.077472] INFO     boot: BootInfo valid (versiunea 1)
+[    0.083971] INFO     cpu: ceas TSC calibrat: 2806 MHz
+[    0.090323] INFO     mem: harta memoriei: 25 regiuni, validă
+[    0.097819] INFO     mem: memorie liberă: 209 MiB în 6 regiuni
+[    0.106693] INFO     boot: kernel la 0xde71000 (fizic), 28 KiB; framebuffer 1280x800
+[    0.116343] INFO     svc: rulez 1 teste interne
+[    0.122064] INFO     svc: TEST BOOT-01 trece: kernelul primește un BootInfo valid și o hartă a memoriei corectă
+[    0.136859] INFO     svc: toate cele 1 teste trec
+[    0.142753] INFO     boot: pornire completă; sistemul este în așteptare

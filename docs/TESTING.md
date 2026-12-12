@@ -22,10 +22,11 @@
 | ID | Componentă | Test | Nivel | Stare |
 |---|---|---|---|---|
 | ABI-01…24 | `core/abi` | Round-trip-uri, limite, invarianți, layout stabil | T1 | **trec (24/24)** |
+| ELF-01…05 | `core/elf` | Validarea executabilelor ELF64 (semnătură, arhitectură, limite segmente) | T1 | **trec (5/5)** |
 | ABI-NS | `core/abi` | Compilare `x86_64-unknown-none` și `x86_64-unknown-uefi` | T2 | **trece** |
 | ENV-01 | mediu | QEMU + OVMF în container pornesc firmware-ul UEFI | manual | **trece** |
 | BOOT-00 | boot | Bootloaderul pornește în QEMU, harta memoriei UEFI → `MemoryRegion` validă, ieșire cu 33 (`scripts/qemu-screenshot.sh`) | T3 | **trece** |
-| BOOT-01 | boot | Kernelul primește un `BootInfo` valid | T3 | definit |
+| BOOT-01 | boot | Kernelul primește un `BootInfo` valid și harta memoriei conține imaginea kernelului | T3 | **trece** |
 | CPU-01 | cpu | `int3` → handler → revenire | T3 | definit |
 | CPU-02 | cpu | Depășirea stivei → `#DF` pe IST, mesaj, ieșire 35 controlată | T3 | definit |
 | MEM-01 | mm | 10 000 alocări/eliberări de cadre, contor final egal | T3 | definit |

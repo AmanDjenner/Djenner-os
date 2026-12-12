@@ -35,6 +35,11 @@ OVMF_CODE=$(find_first "${OVMF_CODE:-}" \
 OVMF_VARS_SRC=$(find_first "${OVMF_VARS:-}" \
   /usr/share/OVMF/OVMF_VARS_4M.fd /usr/share/OVMF/OVMF_VARS.fd) || OVMF_VARS_SRC=""
 
+if [[ -z "${DJENNER_NO_BUILD:-}" ]]; then
+  FEATURES=""; [[ "$MODE" == "test" ]] && FEATURES="--features qemu-exit"
+  (cd "$ROOT/boot" && cargo build --release $FEATURES --target-dir "$TARGET_DIR")
+  (cd "$ROOT/kernel" && cargo build --release $FEATURES --target-dir "$TARGET_DIR")
+fi
 [[ -f "$LOADER" ]] || fail "lipsește $LOADER — construiți-l: (cd boot && cargo build --release)" 3
 if [[ ! -f "$KERNEL" ]]; then
   echo "AVERTISMENT: kernelul nu există încă (M2); pornește doar bootloaderul" >&2

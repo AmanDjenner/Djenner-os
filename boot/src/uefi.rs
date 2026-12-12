@@ -1,6 +1,6 @@
-//! Legături minime către specificația UEFI 2.x: doar tabelele și funcțiile
-//! folosite de bootloader. Ordinea câmpurilor urmează specificația; câmpurile
-//! nefolosite sunt păstrate ca `usize`, ca să ocupe locul corect.
+//! Legături minime către specificația UEFI 2.x: doar tabelele, protocoalele și
+//! funcțiile folosite de bootloader. Ordinea câmpurilor urmează specificația;
+//! câmpurile nefolosite sunt păstrate ca `usize`, ca să ocupe locul corect.
 
 #![allow(dead_code)]
 
@@ -51,12 +51,25 @@ pub struct TextOutput {
     mode: *mut c_void,
 }
 
+/// Tipuri de memorie UEFI folosite de bootloader.
+pub mod memtype {
+    /// Date ale încărcătorului (BootInfo, tabele de pagini, stivă).
+    pub const LOADER_DATA: u32 = 2;
+    /// Tip definit de sistemul de operare (interval 0x8000_0000+): imaginea kernelului.
+    pub const DJENNER_KERNEL: u32 = 0x8000_0000;
+}
+
 #[repr(C)]
 pub struct BootServices {
     pub hdr: TableHeader,
     raise_tpl: usize,
     restore_tpl: usize,
-    allocate_pages: usize,
+    pub allocate_pages: unsafe extern "efiapi" fn(
+        alloc_type: u32,
+        memory_type: u32,
+        pages: usize,
+        memory: *mut u64,
+    ) -> Status,
     free_pages: usize,
     pub get_memory_map: unsafe extern "efiapi" fn(
         map_size: *mut usize,
@@ -76,7 +89,11 @@ pub struct BootServices {
     install_protocol_interface: usize,
     reinstall_protocol_interface: usize,
     uninstall_protocol_interface: usize,
-    handle_protocol: usize,
+    pub handle_protocol: unsafe extern "efiapi" fn(
+        handle: Handle,
+        protocol: *const Guid,
+        interface: *mut *mut c_void,
+    ) -> Status,
     reserved: usize,
     register_protocol_notify: usize,
     locate_handle: usize,
@@ -86,7 +103,7 @@ pub struct BootServices {
     start_image: usize,
     exit: usize,
     unload_image: usize,
-    exit_boot_services: usize,
+    pub exit_boot_services: unsafe extern "efiapi" fn(image: Handle, map_key: usize) -> Status,
     get_next_monotonic_count: usize,
     pub stall: unsafe extern "efiapi" fn(microseconds: usize) -> Status,
     pub set_watchdog_timer: unsafe extern "efiapi" fn(
@@ -94,6 +111,18 @@ pub struct BootServices {
         code: u64,
         size: usize,
         data: *const u16,
+    ) -> Status,
+    connect_controller: usize,
+    disconnect_controller: usize,
+    open_protocol: usize,
+    close_protocol: usize,
+    open_protocol_information: usize,
+    protocols_per_handle: usize,
+    locate_handle_buffer: usize,
+    pub locate_protocol: unsafe extern "efiapi" fn(
+        protocol: *const Guid,
+        registration: *mut c_void,
+        interface: *mut *mut c_void,
     ) -> Status,
 }
 
@@ -113,6 +142,24 @@ pub const ACPI_20_TABLE_GUID: Guid = Guid {
     d3: 0x11d3,
     d4: [0xbc, 0x22, 0x00, 0x80, 0xc7, 0x3c, 0x88, 0x81],
 };
+pub const LOADED_IMAGE_GUID: Guid = Guid {
+    d1: 0x5B1B_31A1,
+    d2: 0x9562,
+    d3: 0x11d2,
+    d4: [0x8E, 0x3F, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B],
+};
+pub const SIMPLE_FILE_SYSTEM_GUID: Guid = Guid {
+    d1: 0x964E_5B22,
+    d2: 0x6459,
+    d3: 0x11d2,
+    d4: [0x8E, 0x39, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B],
+};
+pub const GOP_GUID: Guid = Guid {
+    d1: 0x9042_a9de,
+    d2: 0x23dc,
+    d3: 0x4a38,
+    d4: [0x96, 0xfb, 0x7a, 0xde, 0xd0, 0x80, 0x51, 0x6a],
+};
 
 #[repr(C)]
 pub struct ConfigurationTable {
@@ -129,10 +176,71 @@ pub struct MemoryDescriptor {
     pub attribute: u64,
 }
 
+#[repr(C)]
+pub struct LoadedImage {
+    pub revision: u32,
+    pub parent_handle: Handle,
+    pub system_table: *mut SystemTable,
+    pub device_handle: Handle,
+}
+
+#[repr(C)]
+pub struct SimpleFileSystem {
+    pub revision: u64,
+    pub open_volume: unsafe extern "efiapi" fn(*mut SimpleFileSystem, *mut *mut File) -> Status,
+}
+
+pub const FILE_MODE_READ: u64 = 1;
+
+#[repr(C)]
+pub struct File {
+    pub revision: u64,
+    pub open: unsafe extern "efiapi" fn(*mut File, *mut *mut File, *const u16, u64, u64) -> Status,
+    pub close: unsafe extern "efiapi" fn(*mut File) -> Status,
+    delete: usize,
+    pub read: unsafe extern "efiapi" fn(*mut File, *mut usize, *mut u8) -> Status,
+    write: usize,
+    pub get_position: unsafe extern "efiapi" fn(*mut File, *mut u64) -> Status,
+    pub set_position: unsafe extern "efiapi" fn(*mut File, u64) -> Status,
+    get_info: usize,
+    set_info: usize,
+    flush: usize,
+}
+
+#[repr(C)]
+pub struct GraphicsOutput {
+    query_mode: usize,
+    set_mode: usize,
+    blt: usize,
+    pub mode: *const GraphicsMode,
+}
+
+#[repr(C)]
+pub struct GraphicsMode {
+    pub max_mode: u32,
+    pub mode: u32,
+    pub info: *const GraphicsModeInfo,
+    pub size_of_info: usize,
+    pub frame_buffer_base: u64,
+    pub frame_buffer_size: usize,
+}
+
+#[repr(C)]
+pub struct GraphicsModeInfo {
+    pub version: u32,
+    pub horizontal_resolution: u32,
+    pub vertical_resolution: u32,
+    /// 0 = RGB rezervat 8 biți, 1 = BGR rezervat 8 biți, 2 = mască, 3 = doar BLT.
+    pub pixel_format: u32,
+    pub pixel_information: [u32; 4],
+    pub pixels_per_scan_line: u32,
+}
+
 /// Culori pentru `set_attribute` (fundal negru).
 pub mod color {
     pub const LIGHT_GREEN: usize = 0x0A;
     pub const LIGHT_CYAN: usize = 0x0B;
+    pub const LIGHT_RED: usize = 0x0C;
     pub const YELLOW: usize = 0x0E;
     pub const WHITE: usize = 0x0F;
     pub const LIGHT_GRAY: usize = 0x07;

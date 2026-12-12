@@ -7,16 +7,19 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 OUT="$ROOT/docs/img"
-DELAY_S="${DJENNER_SCREENSHOT_DELAY:-8}"
+DELAY_S="${DJENNER_SCREENSHOT_DELAY:-12}"
 mkdir -p "$OUT"
 
-echo "== build djenner-boot (qemu-exit) =="
+echo "== build djenner-boot + djenner-kernel =="
 (cd "$ROOT/boot" && cargo build --release --features qemu-exit --target-dir "$TARGET_DIR")
+(cd "$ROOT/kernel" && cargo build --release --features qemu-exit,hold-screen --target-dir "$TARGET_DIR")
 EFI="$TARGET_DIR/x86_64-unknown-uefi/release/djenner-boot.efi"
+KERNEL="$TARGET_DIR/x86_64-unknown-none/release/djenner-kernel"
 
 ESP="$TARGET_DIR/esp-screenshot"
-rm -rf "$ESP" && mkdir -p "$ESP/EFI/BOOT"
+rm -rf "$ESP" && mkdir -p "$ESP/EFI/BOOT" "$ESP/djenner"
 cp "$EFI" "$ESP/EFI/BOOT/BOOTX64.EFI"
+cp "$KERNEL" "$ESP/djenner/kernel.elf"
 cp /usr/share/OVMF/OVMF_VARS_4M.fd "$TARGET_DIR/ovmf-vars-shot.fd"
 
 MON="$TARGET_DIR/qemu-monitor.sock"
@@ -49,5 +52,5 @@ print(f"captura: {png} ({w}x{h})")
 PY
 
 rc=0; wait "$QEMU_PID" || rc=$?
-echo "QEMU a ieșit cu codul $rc (33 = bootloaderul a terminat cu succes)"
+echo "QEMU a ieșit cu codul $rc (33 = toate testele kernelului trec)"
 [[ "$rc" == 33 ]]

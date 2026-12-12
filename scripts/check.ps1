@@ -19,4 +19,9 @@ Invoke-Step 'boot fmt'      { cargo fmt -- --check }
 Invoke-Step 'boot clippy'   { cargo clippy --release -- -D warnings }
 Invoke-Step 'boot build'    { cargo build --release }
 Pop-Location
+Push-Location kernel
+Invoke-Step 'kernel fmt'    { cargo fmt -- --check }
+Invoke-Step 'kernel clippy' { cargo clippy --release -- -D warnings }
+Invoke-Step 'kernel build'  { cargo build --release }
+Pop-Location
 Write-Host 'REZULTAT: toate verificările au trecut' -ForegroundColor Green

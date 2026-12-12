@@ -1,6 +1,6 @@
 # boot — djenner-boot
 
-Bootloader UEFI propriu (target `x86_64-unknown-uefi`). Încarcă `kernel.elf`, construiește `BootInfo` (`core/abi/src/boot.rs`) și predă controlul. Stare: **M1 parțial**. Pornește în QEMU, afișează sistemul și validează harta memoriei. Lipsesc încărcarea kernelului și predarea controlului.
+Bootloader UEFI propriu (target `x86_64-unknown-uefi`). Încarcă `kernel.elf`, construiește `BootInfo` (`core/abi/src/boot.rs`) și predă controlul. Stare: **M1 gata**. Citește `\djenner\kernel.elf` de pe partiția EFI, îl încarcă (W^X), construiește tabelele de pagini, apelează `ExitBootServices` și predă `BootInfo` kernelului.
 
 ![DJENNER boot](../docs/img/djenner-boot.png)
 

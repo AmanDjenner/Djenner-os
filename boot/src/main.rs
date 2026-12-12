@@ -1,29 +1,27 @@
 //! `djenner-boot` — aplicația UEFI de pornire a DJENNER OS.
 //!
-//! Stadiul actual (început de M1): afișează identitatea sistemului, detectează
-//! procesorul, citește harta memoriei din firmware și o convertește în formatul
-//! `djenner_abi::boot`, validat cu aceleași funcții pe care le va folosi
-//! kernelul. Încărcarea kernelului se adaugă când kernelul există (M2).
+//! Afișează identitatea sistemului, detectează procesorul și harta memoriei,
+//! apoi încarcă și pornește kernelul (`loader`).
 //!
 //! Textul de pe ecran este fără diacritice: fontul consolei UEFI nu le are.
 
 #![no_std]
 #![no_main]
 
+mod loader;
 mod uefi;
 
 use core::fmt::Write;
 use djenner_abi::boot::{MemoryKind, MemoryRegion, validate_memory_map};
-use uefi::{Console, Handle, MemoryDescriptor, Status, SystemTable, color};
+use uefi::{Console, Handle, Status, SystemTable, color};
 
-const MAX_REGIONS: usize = 256;
 const MIB: u64 = 1024 * 1024;
 const SEPARATOR: &str = "----------------------------------------------------------------------";
 
 // Punct de intrare apelat doar de firmware, care garantează pointerul `st`.
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[unsafe(no_mangle)]
-pub extern "efiapi" fn efi_main(_image: Handle, st: *mut SystemTable) -> Status {
+pub extern "efiapi" fn efi_main(image: Handle, st: *mut SystemTable) -> Status {
     // SAFETY: firmware-ul predă un SystemTable valid, utilizabil cât timp
     // boot services sunt active (nu le închidem în această etapă).
     let st = unsafe { &*st };
@@ -68,10 +66,12 @@ pub extern "efiapi" fn efi_main(_image: Handle, st: *mut SystemTable) -> Status 
         con,
         "Bootloaderul DJENNER ruleaza direct pe firmware, fara Windows/Linux."
     );
-    con.color(color::YELLOW);
-    let _ = writeln!(con, "  [ .. ] Kernelul DJENNER urmeaza in etapa M2.");
-    con.color(color::LIGHT_GRAY);
 
+    // Întoarce doar dacă pornirea kernelului a eșuat.
+    let err = loader::boot(image, st, &mut con);
+    con.color(color::LIGHT_RED);
+    let _ = writeln!(con, "  [EROARE] {err}");
+    con.color(color::LIGHT_GRAY);
     finish(bs)
 }
 
@@ -186,7 +186,7 @@ fn memory_info(con: &mut Console, bs: &uefi::BootServices) {
         )
     };
     line(con, "Harta memoriei");
-    if status != uefi::SUCCESS || desc_size < core::mem::size_of::<MemoryDescriptor>() {
+    if status != uefi::SUCCESS || desc_size == 0 {
         let _ = writeln!(con, "eroare UEFI 0x{status:x}");
         return;
     }
@@ -196,47 +196,18 @@ fn memory_info(con: &mut Console, bs: &uefi::BootServices) {
         length: 0,
         kind: 0,
         reserved: 0,
-    }; MAX_REGIONS];
-    let mut n = 0usize;
+    }; loader::MAX_REGIONS];
     let count = size / desc_size;
-    let bytes: *const u8 = buf.as_ptr().cast();
-    for i in 0..count {
-        // SAFETY: descriptorul i se află în interiorul celor `size` octeți scriși de firmware,
-        // la un offset multiplu de desc_size (multiplu de 8).
-        let d = unsafe { &*bytes.add(i * desc_size).cast::<MemoryDescriptor>() };
-        if d.number_of_pages == 0 {
-            continue;
-        }
-        let region = MemoryRegion {
-            base: d.physical_start,
-            length: d.number_of_pages * 4096,
-            kind: convert_kind(d.ty) as u32,
-            reserved: 0,
-        };
-        // Lipire cu regiunea precedentă dacă e contiguă și de același tip.
-        if n > 0 {
-            let prev = &mut regions[n - 1];
-            if prev.kind == region.kind && prev.end() == Some(region.base) {
-                prev.length += region.length;
-                continue;
-            }
-        }
-        if n == MAX_REGIONS {
-            let _ = writeln!(con, "prea multe regiuni (> {MAX_REGIONS})");
+    // SAFETY: firmware-ul a scris `size` octeți în `buf`.
+    let bytes = unsafe { core::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), size) };
+    let n = match loader::build_regions(bytes, desc_size, &mut regions) {
+        Ok(n) => n,
+        Err(e) => {
+            let _ = writeln!(con, "{e}");
             return;
         }
-        regions[n] = region;
-        n += 1;
-    }
-    let regions = &mut regions[..n];
-    // Sortare prin inserție după adresă (n mic); ABI-ul cere hartă sortată.
-    for i in 1..regions.len() {
-        let mut j = i;
-        while j > 0 && regions[j - 1].base > regions[j].base {
-            regions.swap(j - 1, j);
-            j -= 1;
-        }
-    }
+    };
+    let regions = &regions[..n];
 
     let _ = write!(con, "{count} descriptori UEFI -> {n} regiuni DJENNER ");
     match validate_memory_map(regions) {
@@ -283,19 +254,7 @@ fn memory_info(con: &mut Console, bs: &uefi::BootServices) {
     }
 }
 
-/// Conversia tipurilor UEFI în tipurile DJENNER (docs/INTERFACES.md, I1).
-fn convert_kind(uefi_type: u32) -> MemoryKind {
-    match uefi_type {
-        7 => MemoryKind::Usable,                    // ConventionalMemory
-        1..=4 => MemoryKind::BootloaderReclaimable, // Loader/BootServices Code/Data
-        8 => MemoryKind::Defective,                 // UnusableMemory
-        9 => MemoryKind::AcpiReclaimable,           // ACPIReclaimMemory
-        10 => MemoryKind::AcpiNvs,                  // ACPIMemoryNVS
-        _ => MemoryKind::Reserved, // Reserved, RuntimeServices, MMIO, PalCode, Persistent
-    }
-}
-
-fn find_rsdp(st: &SystemTable) -> Option<u64> {
+pub(crate) fn find_rsdp(st: &SystemTable) -> Option<u64> {
     (0..st.number_of_table_entries).find_map(|i| {
         // SAFETY: tabelul de configurare are `number_of_table_entries` intrări.
         let entry = unsafe { &*st.configuration_table.add(i) };
@@ -332,12 +291,13 @@ impl core::fmt::Display for AsciiRo<'_> {
 
 #[cfg(feature = "qemu-exit")]
 fn finish(bs: &uefi::BootServices) -> ! {
-    // Ține ecranul vizibil, apoi închide QEMU cu codul de succes (0x10 -> 33).
+    // Se ajunge aici doar dacă pornirea kernelului a eșuat: ține ecranul
+    // vizibil, apoi închide QEMU cu codul de eșec (0x11 -> 35).
     // SAFETY: stall este o funcție de boot services; portul 0xF4 este
     // dispozitivul isa-debug-exit al QEMU (feature activ doar pentru QEMU).
     unsafe {
-        (bs.stall)(15_000_000);
-        core::arch::asm!("out dx, al", in("dx") 0xF4u16, in("al") 0x10u8, options(nomem, nostack));
+        (bs.stall)(10_000_000);
+        core::arch::asm!("out dx, al", in("dx") 0xF4u16, in("al") 0x11u8, options(nomem, nostack));
     }
     halt()
 }

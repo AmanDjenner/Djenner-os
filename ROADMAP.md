@@ -16,8 +16,8 @@ Fiecare etapă se încheie doar când testele ei trec. Bifele se pun numai după
 
 | # | Milestone | Criteriu de acceptare (test) | Stare |
 |---|---|---|---|
-| M1 | `djenner-boot` (UEFI) | QEMU+OVMF afișează pe serial `boot: BootInfo predat`; `BootInfo::validate()` trece în kernel | parțial — pornește, validează harta memoriei; lipsesc încărcarea kernelului și `ExitBootServices` |
-| M2 | Kernel minimal + log serial | Linie `INFO boot: DJENNER OS v0.1` pe serial; QEMU iese cu codul de succes | planificat |
+| M1 | `djenner-boot` (UEFI) | QEMU+OVMF afișează pe serial `boot: BootInfo predat`; `BootInfo::validate()` trece în kernel | gata — încarcă kernel.elf, tabele de pagini (W^X), ExitBootServices, predă BootInfo; test BOOT-01 |
+| M2 | Kernel minimal + log serial | Linie `INFO boot: DJENNER OS v0.1` pe serial; QEMU iese cu codul de succes | gata — log pe serial + consolă grafică cu font propriu (diacritice), ceas TSC calibrat |
 | M3 | CPU init (GDT, TSS, IDT) | Test: `int3` provocat → handler → revenire; `#DF` pe stivă IST nu produce triple fault | planificat |
 | M4 | Memory Manager | Teste: alocare/eliberare a 10 000 de cadre fără scurgeri; maparea și demaparea unei pagini; heap `Vec`/`Box` funcțional | planificat |
 | M5 | Întreruperi hardware | Timer APIC: ≥ 100 tick-uri numărate în 1 s ±10 % | planificat |

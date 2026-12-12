@@ -4,8 +4,8 @@ Sistem de operare nou, independent de Linux și Windows, proiectat pentru inteli
 microkernel propriu în Rust pentru x86-64, securitate prin capabilități și AI ca serviciu de
 sistem controlat (fără GPU obligatoriu), administrat în limba română.
 
-> **Stare: etapa 0 — fundația.** Nu există încă un kernel bootabil. Ce funcționează și e
-> testat: interfețele binare (`core/abi`, 24 de teste) și bootloaderul UEFI, care pornește în QEMU.
+> **Stare: v0.1 în lucru — M1 și M2 gata.** Bootloaderul UEFI propriu încarcă microkernelul
+> DJENNER, care pornește în QEMU, își afișează jurnalul pe ecran și își rulează testele interne.
 
 > Vezi [ROADMAP.md](ROADMAP.md).
 

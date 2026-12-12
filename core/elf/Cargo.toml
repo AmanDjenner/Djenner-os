@@ -1,0 +1,9 @@
+[package]
+name = "djenner-elf"
+description = "Cititor minimal de executabile ELF64 x86-64, folosit de bootloader pentru a încărca kernelul."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]

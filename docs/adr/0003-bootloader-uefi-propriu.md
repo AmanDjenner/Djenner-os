@@ -1,6 +1,6 @@
 # ADR-0003: Bootloader UEFI propriu
 
-* Stare: propus · Data: 2026-12-12
+* Stare: **acceptat** · Data: 2026-12-12
 
 ## Opțiuni
 | Opțiune | Pentru | Contra |
@@ -12,6 +12,11 @@
 Bootloader propriu. Pentru apelurile UEFI se evaluează crate-ul `uefi`, care e doar un binding
 peste specificația UEFI, nu un bootloader. Decizia finală despre această dependență se ia la
 M1, după o comparație cu legarea manuală a celor ~10 protocoale necesare.
+
+## Rezultat (M1)
+Implementat fără crate-ul `uefi`: legăturile pentru cele ~10 protocoale necesare au ~250 de linii
+(`boot/src/uefi.rs`), deci dependența nu se justifica. Cititorul ELF este crate separat,
+testat pe host (`core/elf`).
 
 ## Contract
 `djenner_abi::boot::BootInfo` (I1). Kernelul nu știe nimic despre UEFI.

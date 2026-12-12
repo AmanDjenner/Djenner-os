@@ -1,0 +1,35 @@
+[package]
+name = "djenner-kernel"
+description = "Microkernelul DJENNER OS."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+build = "build.rs"
+
+# Workspace propriu: targetul este fixat la x86_64-unknown-none (.cargo/config.toml).
+[workspace]
+
+[[bin]]
+name = "djenner-kernel"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+djenner-abi = { path = "../core/abi" }
+
+[features]
+# Doar pentru QEMU: la final închide mașina virtuală prin isa-debug-exit (0xF4),
+# cu codul de succes sau eșec al testelor interne. NU pentru hardware real.
+qemu-exit = []
+# Ține ecranul ~8 s înainte de ieșire (pentru capturi de ecran).
+hold-screen = []
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+opt-level = 2
+debug = false
