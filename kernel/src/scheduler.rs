@@ -146,7 +146,7 @@ pub fn spawn(name: &'static str, entry: fn()) -> Result<TaskId, ErrorCode> {
         rax: 0,
         vector: 0,
         error_code: 0,
-        rip: task_start as usize as u64,
+        rip: task_start as *const () as u64,
         cs: u64::from(gdt::KERNEL_CODE),
         rflags: 0x202,
         rsp: top - 8,
