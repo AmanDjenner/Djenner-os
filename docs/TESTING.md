@@ -27,8 +27,10 @@
 | ENV-01 | mediu | QEMU + OVMF în container pornesc firmware-ul UEFI | manual | **trece** |
 | BOOT-00 | boot | Bootloaderul pornește în QEMU, harta memoriei UEFI → `MemoryRegion` validă, ieșire cu 33 (`scripts/qemu-screenshot.sh`) | T3 | **trece** |
 | BOOT-01 | boot | Kernelul primește un `BootInfo` valid și harta memoriei conține imaginea kernelului | T3 | **trece** |
-| CPU-01 | cpu | `int3` → handler → revenire | T3 | definit |
-| CPU-02 | cpu | Depășirea stivei → `#DF` pe IST, mesaj, ieșire 35 controlată | T3 | definit |
+| CPU-01 | cpu | `int3` → handler → revenire | T3 | **trece** |
+| CPU-02 | cpu | #DF, NMI și #MC configurate pe stive IST separate (TSS + IDT) | T3 | **trece** |
+| CPU-02b | cpu | Depășirea stivei (pagină de gardă) → `#DF` pe IST, fără triple fault | T3 | definit (după M4) |
+| CPU-03 | cpu | #PF prins, CR2 corect, execuție reluată | T3 | **trece** |
 | MEM-01 | mm | 10 000 alocări/eliberări de cadre, contor final egal | T3 | definit |
 | MEM-02 | mm | Map/unmap + scriere/citire prin noua mapare | T3 | definit |
 | MEM-03 | mm | `Box`/`Vec` pe heap-ul kernelului | T3 | definit |

@@ -64,3 +64,21 @@ impl<T> Drop for SpinGuard<'_, T> {
         }
     }
 }
+
+/// Celulă pentru structuri inițializate o singură dată la pornire, înainte de a
+/// exista concurență (GDT, TSS, IDT, stive). Accesul trece prin pointeri bruți.
+pub struct BootCell<T>(UnsafeCell<T>);
+
+// SAFETY: scrierile au loc doar la inițializare, pe un singur CPU, cu
+// întreruperile dezactivate; după aceea structurile sunt doar citite de CPU.
+unsafe impl<T> Sync for BootCell<T> {}
+
+impl<T> BootCell<T> {
+    pub const fn new(value: T) -> Self {
+        BootCell(UnsafeCell::new(value))
+    }
+
+    pub fn get(&self) -> *mut T {
+        self.0.get()
+    }
+}

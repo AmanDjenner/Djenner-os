@@ -83,4 +83,43 @@ fn main() {
         out,
     )
     .unwrap();
+
+    generate_isr_stubs();
+}
+
+/// Generează cele 256 de stub-uri de întrerupere (assembly, sintaxă Intel) și
+/// tabelul lor de adrese. Excepțiile cu cod de eroare pus de CPU nu mai împing
+/// un 0; restul împing un 0 ca toate cadrele să aibă aceeași formă.
+fn generate_isr_stubs() {
+    const WITH_ERROR_CODE: [u32; 10] = [8, 10, 11, 12, 13, 14, 17, 21, 29, 30];
+    let mut s = String::from(
+        "// Generat de build.rs — nu editați.\n.section .text\n.balign 16\nisr_common:\n",
+    );
+    for r in [
+        "rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "r8", "r9", "r10", "r11", "r12", "r13",
+        "r14", "r15",
+    ] {
+        writeln!(s, "    push {r}").unwrap();
+    }
+    s.push_str("    cld\n    mov rdi, rsp\n    call interrupt_dispatch\n");
+    for r in [
+        "r15", "r14", "r13", "r12", "r11", "r10", "r9", "r8", "rbp", "rdi", "rsi", "rdx", "rcx",
+        "rbx", "rax",
+    ] {
+        writeln!(s, "    pop {r}").unwrap();
+    }
+    s.push_str("    add rsp, 16\n    iretq\n");
+    for v in 0..256u32 {
+        writeln!(s, ".balign 16\nisr_stub_{v}:").unwrap();
+        if !WITH_ERROR_CODE.contains(&v) {
+            s.push_str("    push 0\n");
+        }
+        writeln!(s, "    push {v}\n    jmp isr_common").unwrap();
+    }
+    s.push_str(".section .rodata\n.balign 8\n.global isr_table\nisr_table:\n");
+    for v in 0..256u32 {
+        writeln!(s, "    .quad isr_stub_{v}").unwrap();
+    }
+    s.push_str(".section .text\n");
+    fs::write(PathBuf::from(env::var("OUT_DIR").unwrap()).join("isr.s"), s).unwrap();
 }

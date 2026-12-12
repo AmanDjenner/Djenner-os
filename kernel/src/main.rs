@@ -9,6 +9,8 @@
 
 mod arch;
 mod console;
+mod gdt;
+mod interrupts;
 mod log;
 mod pit;
 mod qemu;
@@ -45,6 +47,13 @@ pub extern "sysv64" fn kernel_entry(info: *const BootInfo) -> ! {
         "DJENNER OS v{VERSION} — kernelul a pornit (consola grafică activă)"
     );
     klog!(Info, Boot, "BootInfo valid (versiunea {})", info.version);
+    gdt::init();
+    interrupts::init();
+    klog!(
+        Info,
+        Cpu,
+        "GDT + TSS încărcate (stive IST pentru #DF, NMI, #MC); IDT cu 256 de vectori"
+    );
     klog!(
         Info,
         Cpu,
@@ -99,21 +108,73 @@ fn memory_map(info: &'static BootInfo) -> &'static [MemoryRegion] {
     }
 }
 
-static TESTS: &[Test] = &[Test {
-    id: "BOOT-01",
-    name: "kernelul primește un BootInfo valid și o hartă a memoriei corectă",
-    run: |info| {
-        info.validate().map_err(|_| "BootInfo invalid")?;
-        validate_memory_map(memory_map(info)).map_err(|_| "hartă invalidă")?;
-        if !memory_map(info)
-            .iter()
-            .any(|r| r.kind() == Some(MemoryKind::KernelImage))
-        {
-            return Err("imaginea kernelului lipsește din hartă");
-        }
-        Ok(())
+static TESTS: &[Test] = &[
+    Test {
+        id: "BOOT-01",
+        name: "kernelul primește un BootInfo valid și o hartă a memoriei corectă",
+        run: |info| {
+            info.validate().map_err(|_| "BootInfo invalid")?;
+            validate_memory_map(memory_map(info)).map_err(|_| "hartă invalidă")?;
+            if !memory_map(info)
+                .iter()
+                .any(|r| r.kind() == Some(MemoryKind::KernelImage))
+            {
+                return Err("imaginea kernelului lipsește din hartă");
+            }
+            Ok(())
+        },
     },
-}];
+    Test {
+        id: "CPU-01",
+        name: "int3 -> handler -> revenire",
+        run: |_| {
+            let before = interrupts::breakpoints();
+            // SAFETY: `int3` declanșează vectorul 3, tratat și reluat de handler.
+            unsafe { core::arch::asm!("int3") };
+            if interrupts::breakpoints() == before + 1 {
+                Ok(())
+            } else {
+                Err("handlerul de breakpoint nu a rulat")
+            }
+        },
+    },
+    Test {
+        id: "CPU-02",
+        name: "#DF, NMI și #MC folosesc stive IST separate",
+        run: |_| {
+            let (lo, hi) = gdt::double_fault_stack();
+            if gdt::tss_ist(gdt::IST_DOUBLE_FAULT) != hi || hi <= lo {
+                return Err("IST1 din TSS nu indică stiva de double fault");
+            }
+            if interrupts::idt_ist(8) != gdt::IST_DOUBLE_FAULT
+                || interrupts::idt_ist(2) != gdt::IST_NMI
+                || interrupts::idt_ist(18) != gdt::IST_MACHINE_CHECK
+            {
+                return Err("IDT nu folosește IST pentru #DF/NMI/#MC");
+            }
+            Ok(())
+        },
+    },
+    Test {
+        id: "CPU-03",
+        name: "eroare de pagină prinsă, cu adresa corectă în CR2, și execuție reluată",
+        run: |_| {
+            // Adresă canonică nemapată (peste maparea de identitate).
+            const UNMAPPED: u64 = 0x0000_7000_0000_0000;
+            match interrupts::probe_read(UNMAPPED) {
+                Err(addr) if addr == UNMAPPED => {}
+                Err(_) => return Err("CR2 raportează altă adresă"),
+                Ok(_) => return Err("citirea nu a produs #PF"),
+            }
+            // O adresă mapată trebuie citită normal.
+            let ok = interrupts::probe_read(VERSION.as_ptr() as u64);
+            if ok.is_err() {
+                return Err("o adresă validă a produs #PF");
+            }
+            Ok(())
+        },
+    },
+];
 
 fn finish(ok: bool) -> ! {
     if ok {
