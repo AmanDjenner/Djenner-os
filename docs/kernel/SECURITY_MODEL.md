@@ -6,10 +6,16 @@
 * Drepturile pot doar scădea la derivare. Invariantul e verificat exhaustiv de testul
   `restrict_nu_adauga_niciodata_drepturi`.
 * Transferul unei capabilități cere `GRANT`.
-* Kernelul verifică drepturile la **fiecare** syscall.
+* Kernelul verifică drepturile la **fiecare** syscall (docs/kernel/SYSCALLS.md).
+* Fiecare capabilitate are un identificator și un părinte. `HandleRevoke` retrage tot arborele
+  derivat, în orice proces (testul CAP-01).
+* Capabilitățile sunt **mutate** (nu copiate) în mesaje și la crearea proceselor.
 
 ## Izolare
-* Fiecare task are propriul spațiu de adrese (v0.2), NX și W^X obligatorii, pagina 0 nemapată.
+* Fiecare proces are propriul spațiu de adrese (v0.2, testul USR-02), NX și W^X obligatorii
+  (ELF-urile cu segmente W+X sunt respinse), pagina 0 nemapată, inelul 3, SMEP și SMAP.
+* O excepție în inelul 3 oprește doar procesul vinovat. Memoria și capabilitățile lui sunt
+  eliberate (USR-03, MEM-04), iar un serviciu defect nu blochează sistemul (SVC-02).
 * Agenții AI sunt task-uri obișnuite, fără privilegii speciale. Un agent compromis are doar
   capabilitățile primite.
 
@@ -21,8 +27,13 @@
   (docs/AUTONOMY.md, `Mandate::decide`).
 * Domeniile protejate (kernel/boot/firmware, discuri, politici și mandate, audit, oprire de
   urgență) nu pot intra în niciun mandat.
-* Oprirea de urgență revocă toate capabilitățile mandatului; agentul nu deține capabilitatea
-  ei. Necesită revocarea capabilităților în kernel (v0.2).
+* Mandatele sunt aplicate în kernel (v0.2, `kernel/src/mandate.rs`): domeniu, acțiuni,
+  durată, memorie, procese și delegare doar descrescătoare. Nu există syscall care modifică un
+  mandat.
+* Oprirea de urgență (PAUSE, STOP) rulează în firul kernelului, din consola de administrare.
+  STOP retrage toate capabilitățile etichetate cu mandatul, apoi termină procesele (MND-K2).
+  ROLLBACK este refuzat explicit: nu există încă instantanee.
+* Cererile `AskHuman` sunt refuzate în v0.2 (nu există încă flux de aprobare).
 * Fiecare propunere și decizie se scrie în jurnalul de audit, append-only (capabilitate
   `AuditLog` fără `WRITE` de modificare), cu explicație în română.
 * Agenții nu pot modifica kernelul, politicile de securitate sau propriile capabilități.
@@ -34,6 +45,9 @@
 | Agent autonom care își lărgește mandatul sau își șterge urmele | Domenii protejate nedelegabile; delegarea doar reduce (testat); audit append-only |
 | Agent autonom scăpat de sub control | Limite de acțiuni/timp, oprire automată la anomalii, oprire de urgență cu revocare |
 | Mesaj IPC malformat | `MessageHeader::decode` respinge câmpurile invalide (testat) |
-| Pointer ostil în syscall | Verificarea apartenenței la user space înainte de acces |
+| Pointer ostil în syscall | Întregul interval este validat (jumătatea utilizator, mapat `USER`, fără depășire) înainte de acces; copiere prin harta fizică (SYS-01) |
+| Proces care citește/scrie memoria kernelului sau execută `cli` | Tabele de pagini fără `USER`, IOPL 0 → excepție → doar procesul e oprit (USR-03) |
+| Serviciu care cade | Izolat ca proces; clienții primesc `ChannelClosed` (SVC-02). Repornirea automată: încă nu |
+| Capabilitate „ascunsă” într-un mesaj neprimit în timpul revocării | **Limitare cunoscută:** `HandleRevoke` nu atinge mesajele aflate în cozi; ele sunt eliberate la distrugerea canalului |
 | `BootInfo` corupt | `validate()` + `validate_memory_map()` înainte de folosire |
 | Actualizare compromisă | Imagini semnate + rollback (serviciul `update`, v0.5) |

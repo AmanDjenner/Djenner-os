@@ -25,3 +25,12 @@ Pentru payload-uri mari (tensori, fișiere) se transferă o capabilitate `Memory
 datele. Așa ajungem la zero-copy între AI Runtime și clienți.
 
 ## Teste: IPC-01 (debit, mesaje/s), IPC-02 (drepturi).
+
+## Extensii v0.2
+* Mesajele poartă până la 4 capabilități, **mutate** din emitent sub lacătul canalului. Dacă
+  trimiterea eșuează, ele rămân la emitent cu aceleași handle-uri.
+* `ChannelCall`: kernelul creează o pereche de răspuns. Capătul serverului (doar `SEND`) pleacă
+  ultimul în mesaj, cu indicatorul `CALL`; apelantul așteaptă pe celălalt capăt.
+* La dispariția ultimei referințe a unui capăt, capabilitățile din mesajele rămase neprimite
+  sunt eliberate (recursiv), iar capătul opus vede `ChannelClosed`.
+* Între procese izolate: ~50 µs per apel RPC în QEMU TCG (IPC-03, fără KVM).

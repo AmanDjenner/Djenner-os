@@ -75,6 +75,11 @@ Le modifică doar administratorul, direct. Motivul: un agent care își poate l�
    * **oprire**: task-urile sunt terminate, iar capabilitățile mandatului sunt revocate în kernel;
    * **revenire**: se aplică instantaneele luate înaintea acțiunilor reversibile.
    Agentul nu deține capabilitatea oprirea de urgență, deci nu o poate bloca.
+
+   **Stare în v0.2:** pauza (`pauza <n>`, reluare cu `reia <n>`) și oprirea (`opreste <n>`)
+   funcționează în kernel și sunt testate (MND-K2, ADM-01). Oprirea automată la expirarea
+   duratei e testată în MND-K3. **Revenirea nu este implementată:** nu există încă instantanee,
+   iar `rollback <n>` răspunde explicit că operația este indisponibilă și nu modifică nimic.
 5. **Reversibilitatea înaintea vitezei.** Când e posibil, Planul de Control ia un instantaneu
    înaintea unei modificări, ca acțiunea să rămână reversibilă.
 
@@ -89,8 +94,10 @@ problema și ce riscuri ar aduce. Extinderea o acordă doar administratorul.
 | Componentă | Unde | Etapă |
 |---|---|---|
 | Interfața mandatului și logica de decizie, cu teste | `core/abi/src/mandate.rs` | **gata (v0.1)** |
-| Revocarea capabilităților (arbore de derivare) și oprirea unui grup de task-uri | kernel | v0.2 |
-| Cote CPU/RAM per grup de task-uri | kernel (scheduler, mm) | v0.2–v0.3 |
+| Revocarea capabilităților (arbore de derivare) și oprirea unui grup de task-uri | kernel | **gata (v0.2)** — CAP-01, MND-K2 |
+| Mandatul aplicat de kernel: domeniu, acțiuni, durată, memorie, procese, delegare | kernel (`mandate.rs`, `syscall.rs`) | **gata (v0.2)** — MND-K1, MND-K3 |
+| Cote RAM per grup (gata în v0.2); cote CPU | kernel (scheduler, mm) | CPU: v0.3 |
+| Fluxul de aprobare umană (`AskHuman`); în v0.2 aceste cereri sunt refuzate | Plan de Control | v0.5 |
 | Prototip de Plan de Control în Python pe host, care folosește aceleași reguli | pista L | v0.2–v0.3 |
 | Jurnal de audit persistent, instantanee/revenire | servicii | v0.3–v0.5 |
 | Plan de Control nativ, mandate în dashboard, butonul de oprire de urgență | v0.5 | v0.5 |

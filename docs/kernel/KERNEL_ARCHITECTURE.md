@@ -17,10 +17,28 @@ recuperarea după erori, actualizări independente, AI fără acces ambiental) f
 microkernelul. Costul IPC este riscul principal, așa că îl măsurăm din v0.1 (testul IPC-01
 raportează mesaje/secundă) și optimizăm pe date, nu pe presupuneri.
 
-**Compromis pentru v0.1:** serviciile rulează temporar ca task-uri de kernel, dar comunică
-**numai** prin IPC. Mutarea în ring 3 (v0.2) nu schimbă interfețele.
+**v0.1:** serviciile rulau temporar ca task-uri de kernel, dar comunicau **numai** prin IPC.
+**v0.2:** serviciile `log` și `monitor` sunt procese în inelul 3, cu interfețele neschimbate.
+Kernelul păstrează doar registrul de nume. Vezi [USERSPACE.md](USERSPACE.md) și ADR-0008.
 
-## Structura codului (planificată)
+## Structura codului
+
+Structura reală, la v0.2 (fișiere plate în `kernel/src/`):
+
+| Fișier | Rol |
+|---|---|
+| `main.rs`, `tests.rs`, `usertests.rs` | pornire, testele T3 |
+| `gdt.rs`, `interrupts.rs`, `apic.rs`, `pit.rs`, `arch.rs` | CPU, întreruperi, timer |
+| `memory.rs` | cadre, pagini, heap, spații de adrese utilizator |
+| `scheduler.rs` | task-uri, preempție, suspendare, comutarea CR3/RSP0 |
+| `syscall.rs` | intrarea `syscall`, validarea argumentelor, cele 19 apeluri |
+| `process.rs` | încărcarea ELF, ciclul de viață al proceselor, memoria anonimă |
+| `ipc.rs`, `cap.rs` | canale, mesaje cu capabilități, RPC; arborele de capabilități, revocare |
+| `mandate.rs` | mandatele agenților, oprirea de urgență |
+| `services.rs` | registrul serviciilor din spațiul utilizator |
+| `shell.rs`, `keyboard.rs`, `console.rs`, `serial.rs`, `log.rs` | consola de administrare în română |
+
+Structura inițială planificată (pentru comparație):
 
 ```text
 kernel/
@@ -46,12 +64,15 @@ kernel/
 2. Bootloaderul citește `\djenner\kernel.elf`, încarcă segmentele, construiește tabelele de
    pagini, harta memoriei și `BootInfo`, apoi apelează `ExitBootServices` și sare în kernel.
 3. `kernel_main`: serial → log → `BootInfo::validate` → GDT/TSS/IDT → PMM → VMM → heap
-   → APIC/timer → scheduler → IPC → servicii de bază → buclă inactivă (`hlt`).
+   → `syscall` (SMEP/SMAP) → scheduler (cu task-ul inactiv) → APIC/timer → procesele
+   serviciilor `log` și `monitor` în inelul 3 → teste / consola de administrare.
 4. Panic: mesaj pe serial cu subsistemul și locația, apoi `hlt` (sau codul QEMU 35 în teste).
 
 ## Documente detaliate
 * [MEMORY_DESIGN.md](MEMORY_DESIGN.md)
 * [SCHEDULER_DESIGN.md](SCHEDULER_DESIGN.md)
 * [IPC_DESIGN.md](IPC_DESIGN.md)
+* [SYSCALLS.md](SYSCALLS.md)
+* [USERSPACE.md](USERSPACE.md)
 * [HARDWARE_ABSTRACTION.md](HARDWARE_ABSTRACTION.md)
 * [SECURITY_MODEL.md](SECURITY_MODEL.md)

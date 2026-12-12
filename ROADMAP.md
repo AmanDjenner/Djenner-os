@@ -2,7 +2,7 @@
 
 Fiecare etapă se încheie doar când testele ei trec. Bifele se pun numai după verificare.
 
-## Etapa 0 — Fundația (în curs)
+## Etapa 0 — Fundația
 
 - [x] Structura repository-ului
 - [x] `ARCHITECTURE.md`, `ROADMAP.md`, ADR-uri, `docs/INTERFACES.md`, `docs/TESTING.md`
@@ -44,11 +44,20 @@ Aceeași sarcină AI pe Windows, Linux și DJENNER OS, pe același hardware: tim
 consumat, utilizare CPU, tokens/s, latență și timpul de încărcare a modelului. Rezultatele se
 publică în `docs/benchmarks/` doar după măsurare.
 
-## v0.2 — User space
-Ring 3, `syscall`/`sysret`, încărcător ELF pentru programe, servicii mutate în user space,
-consolă de administrare în română.
-Pentru Modul Autonom (docs/AUTONOMY.md): revocarea capabilităților (arbore de derivare) și
-gruparea task-urilor unui mandat, ca oprirea de urgență să le poată îngheța sau termina împreună.
+## v0.2 — User space, izolarea proceselor, mandate în kernel (încheiat în QEMU, 2026-12-12)
+
+| # | Obiectiv | Criteriu (test) | Stare |
+|---|---|---|---|
+| U1 | Inelul 3 + `syscall` | Programul rulează cu CPL 3 și se termină prin syscall (USR-01) | gata — SMEP și SMAP active |
+| U2 | Izolarea memoriei | Două procese, aceeași adresă, date separate (USR-02); acces la kernel/`cli`/scriere în cod → doar procesul e oprit (USR-03) | gata |
+| U3 | ABI de syscall stabil și documentat | 19 apeluri, argumente și drepturi validate; 9 cazuri invalide (SYS-01) | gata — docs/kernel/SYSCALLS.md |
+| U4 | Procese | Creare din kernel și prin syscall (PRC-01), ieșire, memorie per proces fără scurgeri (MEM-04) | gata |
+| U5 | IPC între procese izolate | 1000 de apeluri RPC, handle doar `SEND` (IPC-03) | gata — ~50 µs/apel în QEMU TCG |
+| U6 | Revocarea capabilităților | Arborele derivat dispare, inclusiv din alt proces (CAP-01) | gata |
+| U7 | Servicii în spațiul utilizator | `log`/`monitor` ca procese (SVC-01); serviciul defect nu blochează sistemul (SVC-02) | gata — **fără repornire automată** |
+| U8 | Mandate aplicate de kernel | Domeniu, memorie, procese, delegare (MND-K1); expirare (MND-K3) | gata — `AskHuman` refuzat (fără flux de aprobare) |
+| U9 | Oprire de urgență | PAUSE/reluare, STOP cu retragerea drepturilor (MND-K2); din consolă (ADM-01) | gata — **ROLLBACK neimplementat** (răspunde `Unsupported`) |
+| U10 | Fundația AI | Agenții sunt procese obișnuite sub mandat; niciun model AI nu rulează încă | doar fundația; runtime-ul AI vine în v0.4 |
 
 ## v0.3 — Stocare și rețea
 Driver virtio-blk + sistem de fișiere simplu; virtio-net + stivă TCP/IP minimală; drivere în

@@ -27,7 +27,8 @@ definită aici** (și, unde e binară, în `core/abi`).
   La eșec, se oprește cu mesaj pe serial.
 
 ## I2 — Syscall
-Convenția de registre este în documentația modulului. Reguli: orice pointer primit este
+Specificația completă (registre, cele 19 apeluri, verificări, formate):
+[docs/kernel/SYSCALLS.md](kernel/SYSCALLS.md). Reguli: orice pointer primit este
 verificat că aparține spațiului utilizator al apelantului; orice handle este verificat în
 tabelul apelantului; numerele necunoscute întorc `Unsupported`.
 
@@ -35,8 +36,11 @@ tabelul apelantului; numerele necunoscute întorc `Unsupported`.
 * Canalul are două capete; fiecare capăt este o capabilitate `Channel` cu drepturi `SEND`/`RECV`.
 * `ChannelSend` cere `SEND`; capabilitățile atașate trebuie să aibă `GRANT` și sunt **mutate**
   (nu copiate) din emitent în receptor.
-* Kernelul suprascrie `sender` cu identificatorul capătului emitent.
-* Coada are capacitate fixă; când e plină, se blochează sau, în mod neblocant, întoarce `WouldBlock`.
+* Kernelul suprascrie `sender` cu identificatorul task-ului emitent.
+* Coada are capacitate fixă (64); când e plină, emitentul se blochează. Modul neblocant
+  (`WouldBlock`) este definit în ABI, dar **nu este încă implementat** (v0.2).
+* `ChannelCall` (RPC): kernelul atașează un capăt de răspuns de unică folosință, ultimul în
+  mesaj, cu indicatorul `CALL`.
 
 ## I7 — Driver (proiect Rust, în kernel pentru v0.1)
 ```rust

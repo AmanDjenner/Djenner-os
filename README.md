@@ -4,10 +4,13 @@ Sistem de operare nou, independent de Linux și Windows, proiectat pentru inteli
 microkernel propriu în Rust pentru x86-64, securitate prin capabilități și AI ca serviciu de
 sistem controlat (fără GPU obligatoriu), administrat în limba română.
 
-> **Stare: v0.1 încheiat în QEMU.** Bootloader UEFI propriu, microkernel cu întreruperi,
-> memorie virtuală și heap, timer APIC, scheduler preemptiv, IPC cu capabilități și primele
-> servicii (`log`, `monitor`). 13 teste interne trec la fiecare pornire. Nu a fost testat încă
-> pe hardware real sau în Proxmox.
+> **Stare: v0.2 încheiat în QEMU.** Bootloader UEFI propriu și microkernel cu procese
+> izolate în inelul 3 (SMEP/SMAP), un ABI de 19 syscall-uri, IPC cu capabilități mutate în
+> mesaje și revocare pe arbore. Serviciile `log` și `monitor` rulează în spațiul utilizator.
+> Mandatele agenților sunt aplicate de kernel și există oprire de urgență (pauză, oprire).
+> 28 de teste interne trec la fiecare pornire. Încă lipsesc: revenirea (rollback), repornirea
+> automată a serviciilor și orice model AI care rulează efectiv. Sistemul nu a fost testat pe
+> hardware real sau în Proxmox.
 
 > Vezi [ROADMAP.md](ROADMAP.md).
 
@@ -21,6 +24,9 @@ sistem controlat (fără GPU obligatoriu), administrat în limba română.
 | [docs/INTERFACES.md](docs/INTERFACES.md) | Interfețele dintre subsisteme |
 | [docs/TESTING.md](docs/TESTING.md) | Strategia și lista testelor |
 | [docs/kernel/](docs/kernel/) | Proiectarea kernelului (memorie, scheduler, IPC, HAL, securitate) |
+| [docs/kernel/SYSCALLS.md](docs/kernel/SYSCALLS.md) | ABI-ul syscall-urilor |
+| [docs/kernel/USERSPACE.md](docs/kernel/USERSPACE.md) | Procese, izolare, servicii în spațiul utilizator |
+| [CHANGELOG.md](CHANGELOG.md) | Ce s-a schimbat în fiecare versiune |
 | [docs/adr/](docs/adr/) | Deciziile arhitecturale |
 | [ai/protocol/DACP.md](ai/protocol/DACP.md) | Protocolul de comunicare între agenți |
 | [docs/AUTONOMY.md](docs/AUTONOMY.md) | Mod Standard / Mod Autonom: mandate, domenii protejate, oprire de urgență |
@@ -37,7 +43,8 @@ browser la http://localhost:6080/vnc.html?autoconnect=1&resize=scale (doar local
 ```powershell
 docker compose up -d vm
 ```
-Comenzi: `ajutor`, `stare`, `taskuri`, `servicii`, `autonomie`, `teste`, `log <text>`, `oprire`.
+Comenzi: `ajutor`, `stare`, `taskuri`, `procese`, `programe`, `servicii`, `mandate`,
+`pauza <n>`, `reia <n>`, `opreste <n>`, `rollback <n>`, `autonomie`, `teste`, `log <text>`, `oprire`.
 
 ![Consola DJENNER](docs/img/djenner-consola.png)
 
@@ -65,6 +72,7 @@ a administratorului.
 ```text
 boot/        bootloader UEFI (djenner-boot)
 kernel/      microkernelul
+user/        programele din spațiul utilizator (djenner-rt + servicii + programe de test)
 core/abi/    interfețe binare comune (no_std)
 core/elf/    cititor ELF64 (folosit de bootloader)
 core/mm/     algoritmii de memorie (cadre, heap), testați pe host
