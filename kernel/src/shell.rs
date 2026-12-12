@@ -290,6 +290,8 @@ fn autonomy_demo() {
         limits: Limits {
             max_actions: 100,
             max_duration_s: 3600,
+            max_memory_mib: 64,
+            max_processes: 4,
         },
     };
     say!(

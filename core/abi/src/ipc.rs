@@ -50,12 +50,20 @@ impl MessageFlags {
     pub const NONE: MessageFlags = MessageFlags(0);
     /// Mesajul este un răspuns la un `ChannelCall`.
     pub const REPLY: MessageFlags = MessageFlags(1 << 0);
-    /// Răspunsul conține o eroare; payload = `ErrorCode` pe 4 octeți.
+    /// Răspunsul raportează o eroare; payload = explicația în română (UTF-8).
     pub const ERROR: MessageFlags = MessageFlags(1 << 1);
     /// Emitentul nu așteaptă răspuns.
     pub const ONEWAY: MessageFlags = MessageFlags(1 << 2);
+    /// Mesaj trimis prin `ChannelCall`: ultima capabilitate atașată este capătul
+    /// de răspuns, de unică folosință, pus de kernel.
+    pub const CALL: MessageFlags = MessageFlags(1 << 3);
 
-    const KNOWN_BITS: u16 = (1 << 3) - 1;
+    const KNOWN_BITS: u16 = (1 << 4) - 1;
+
+    /// Reuniunea a doi indicatori.
+    pub const fn with(self, other: MessageFlags) -> MessageFlags {
+        MessageFlags(self.0 | other.0)
+    }
 
     /// Construiește din biți; `None` dacă sunt setați biți nedefiniți.
     pub const fn from_bits(bits: u16) -> Option<Self> {

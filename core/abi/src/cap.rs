@@ -131,6 +131,20 @@ impl ObjectKind {
     }
 }
 
+/// Obiecte cu identificator fix ale tipului [`ObjectKind::Service`].
+pub mod service_object {
+    /// Directorul de servicii: permite `ServiceConnect`.
+    pub const DIRECTORY: u64 = 0;
+    /// Statisticile sistemului: permite `SystemInfo`.
+    pub const SYSTEM_INFO: u64 = 1;
+}
+
+/// Obiecte cu identificator fix ale tipului [`ObjectKind::Task`].
+pub mod task_object {
+    /// „Fabrica” de procese: permite `ProcessCreate` (cu dreptul `MANAGE`).
+    pub const FACTORY: u64 = 0;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

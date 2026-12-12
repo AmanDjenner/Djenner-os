@@ -26,6 +26,7 @@ pub mod ipc;
 pub mod log;
 pub mod mandate;
 pub mod syscall;
+pub mod sysinfo;
 
 /// Versiunea ABI. Se incrementează la orice schimbare incompatibilă a
 /// structurilor `#[repr(C)]`, a numerelor de syscall sau a formatului IPC.

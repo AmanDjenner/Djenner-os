@@ -49,11 +49,31 @@ pub enum Syscall {
     MemoryMap = 0x30,
     /// Demapează memorie. `(addr, len)`.
     MemoryUnmap = 0x31,
+
+    /// Creează un proces dintr-un program al imaginii de boot.
+    /// `(factory_handle, name_ptr, name_len, caps_ptr, caps_len, mandate_ptr)`;
+    /// capabilitățile din `caps` sunt mutate în proces (handle-urile 1, 2, ...);
+    /// `mandate_ptr` = 0 moștenește mandatul părintelui, altfel un sub-mandat
+    /// codat cu `Mandate::encode`. Retur în `rdx`: handle `Task` către copil.
+    ProcessCreate = 0x40,
+
+    /// Retrage toate capabilitățile derivate din handle (handle-ul rămâne). `(handle)`.
+    HandleRevoke = 0x23,
+
+    /// Conectare la un serviciu după nume. `(directory_handle, name_ptr, name_len)`.
+    /// Retur în `rdx`: handle `Channel` cu drept `SEND` către serviciu.
+    ServiceConnect = 0x50,
+    /// Statistici de sistem (`crate::sysinfo::SystemStats`). `(sysinfo_handle, buf_ptr, buf_len)`.
+    SystemInfo = 0x51,
+
+    /// Copiază mandatul procesului curent (`Mandate::encode`) și consumul lui.
+    /// `(buf_ptr, buf_len)`; `NotFound` dacă procesul nu lucrează sub mandat.
+    MandateQuery = 0x60,
 }
 
 impl Syscall {
     /// Toate syscall-urile definite.
-    pub const ALL: [Syscall; 14] = [
+    pub const ALL: [Syscall; 19] = [
         Self::Log,
         Self::Yield,
         Self::Exit,
@@ -68,6 +88,11 @@ impl Syscall {
         Self::HandleInspect,
         Self::MemoryMap,
         Self::MemoryUnmap,
+        Self::ProcessCreate,
+        Self::HandleRevoke,
+        Self::ServiceConnect,
+        Self::SystemInfo,
+        Self::MandateQuery,
     ];
 
     /// Numărul stabil al syscall-ului.
@@ -93,6 +118,11 @@ impl Syscall {
             0x22 => Self::HandleInspect,
             0x30 => Self::MemoryMap,
             0x31 => Self::MemoryUnmap,
+            0x40 => Self::ProcessCreate,
+            0x23 => Self::HandleRevoke,
+            0x50 => Self::ServiceConnect,
+            0x51 => Self::SystemInfo,
+            0x60 => Self::MandateQuery,
             _ => return None,
         })
     }
@@ -114,7 +144,7 @@ mod tests {
 
     #[test]
     fn numerele_necunoscute_sunt_respinse() {
-        for n in [0x05, 0x0f, 0x14, 0x23, 0x32, u64::MAX] {
+        for n in [0x05, 0x0f, 0x14, 0x24, 0x32, 0x41, 0x52, 0x61, u64::MAX] {
             assert_eq!(Syscall::from_number(n), None);
         }
     }

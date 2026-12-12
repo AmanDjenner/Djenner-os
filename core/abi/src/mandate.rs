@@ -119,6 +119,21 @@ impl Scope {
         self.0 & !other.0 == 0
     }
 
+    /// Biții mulțimii.
+    pub const fn bits(self) -> u32 {
+        self.0
+    }
+
+    /// Mulțimea din biți; `None` dacă sunt setați biți care nu corespund unui domeniu.
+    pub const fn from_bits(bits: u32) -> Option<Scope> {
+        const VALID: u32 = 0x1FF | (0x1F << 16);
+        if bits & !VALID != 0 {
+            None
+        } else {
+            Some(Scope(bits))
+        }
+    }
+
     /// `true` dacă mulțimea conține un domeniu protejat.
     pub const fn has_protected(self) -> bool {
         self.0 & !0xFFFF != 0
@@ -132,6 +147,10 @@ pub struct Limits {
     pub max_actions: u32,
     /// Durata maximă a mandatului, în secunde de la acordare.
     pub max_duration_s: u64,
+    /// Memoria maximă pe care o pot aloca împreună procesele mandatului, în MiB.
+    pub max_memory_mib: u32,
+    /// Numărul maxim de procese care lucrează simultan sub mandat (limita delegării).
+    pub max_processes: u32,
 }
 
 /// Ce a consumat agentul din mandat până acum.
@@ -141,6 +160,10 @@ pub struct Usage {
     pub actions: u32,
     /// Secunde scurse de la acordare.
     pub elapsed_s: u64,
+    /// Memorie alocată acum, în MiB (rotunjit în sus).
+    pub memory_mib: u32,
+    /// Procese active acum sub mandat.
+    pub processes: u32,
 }
 
 /// O acțiune propusă de agent.
@@ -257,6 +280,51 @@ impl Mandate {
         }
     }
 
+    /// Mărimea formei binare (little-endian), folosită de syscall-uri.
+    pub const ENCODED_SIZE: usize = 32;
+
+    /// Forma binară: mode, scope, irreversible, max_actions (u32), max_duration_s (u64),
+    /// max_memory_mib, max_processes (u32).
+    pub fn encode(&self) -> [u8; Self::ENCODED_SIZE] {
+        let mut b = [0u8; Self::ENCODED_SIZE];
+        b[0..4].copy_from_slice(&(self.mode as u32).to_le_bytes());
+        b[4..8].copy_from_slice(&self.scope.bits().to_le_bytes());
+        b[8..12].copy_from_slice(&self.irreversible.bits().to_le_bytes());
+        b[12..16].copy_from_slice(&self.limits.max_actions.to_le_bytes());
+        b[16..24].copy_from_slice(&self.limits.max_duration_s.to_le_bytes());
+        b[24..28].copy_from_slice(&self.limits.max_memory_mib.to_le_bytes());
+        b[28..32].copy_from_slice(&self.limits.max_processes.to_le_bytes());
+        b
+    }
+
+    /// Decodează și validează forma binară.
+    pub fn decode(b: &[u8]) -> Result<Mandate, Refusal> {
+        let b = b.get(..Self::ENCODED_SIZE).ok_or(Refusal::Invalid)?;
+        let u32_at = |i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+        let mode = match u32_at(0) {
+            1 => Mode::Standard,
+            2 => Mode::Autonomous,
+            _ => return Err(Refusal::Invalid),
+        };
+        let scope = Scope::from_bits(u32_at(4)).ok_or(Refusal::Invalid)?;
+        let irreversible = Scope::from_bits(u32_at(8)).ok_or(Refusal::Invalid)?;
+        let mut d = [0u8; 8];
+        d.copy_from_slice(&b[16..24]);
+        let m = Mandate {
+            mode,
+            scope,
+            irreversible,
+            limits: Limits {
+                max_actions: u32_at(12),
+                max_duration_s: u64::from_le_bytes(d),
+                max_memory_mib: u32_at(24),
+                max_processes: u32_at(28),
+            },
+        };
+        m.validate()?;
+        Ok(m)
+    }
+
     /// Verifică dacă `child` poate fi delegat de un agent cu mandatul `self`
     /// (ex. unui sub-agent): orice dimensiune poate doar să scadă.
     pub const fn can_delegate(&self, child: &Mandate, usage: Usage) -> Result<(), Refusal> {
@@ -268,11 +336,15 @@ impl Mandate {
         }
         let remaining_actions = self.limits.max_actions.saturating_sub(usage.actions);
         let remaining_s = self.limits.max_duration_s.saturating_sub(usage.elapsed_s);
+        let remaining_mib = self.limits.max_memory_mib.saturating_sub(usage.memory_mib);
+        let remaining_procs = self.limits.max_processes.saturating_sub(usage.processes);
         if (child.mode as u32) > (self.mode as u32)
             || !child.scope.is_subset_of(self.scope)
             || !child.irreversible.is_subset_of(self.irreversible)
             || child.limits.max_actions > remaining_actions
             || child.limits.max_duration_s > remaining_s
+            || child.limits.max_memory_mib > remaining_mib
+            || child.limits.max_processes > remaining_procs
         {
             return Err(Refusal::ExceedsParent);
         }
@@ -287,6 +359,8 @@ mod tests {
     const LIMITS: Limits = Limits {
         max_actions: 100,
         max_duration_s: 3600,
+        max_memory_mib: 64,
+        max_processes: 4,
     };
 
     fn autonomous() -> Mandate {
@@ -398,6 +472,7 @@ mod tests {
         let full = Usage {
             actions: 100,
             elapsed_s: 10,
+            ..Usage::default()
         };
         assert_eq!(
             m.decide(act(Domain::Workspace, Risk::Reversible), full, false),
@@ -410,6 +485,7 @@ mod tests {
         let late = Usage {
             actions: 0,
             elapsed_s: 3600,
+            ..Usage::default()
         };
         assert_eq!(
             m.decide(act(Domain::Workspace, Risk::Read), late, false),
@@ -433,6 +509,8 @@ mod tests {
         let u = Usage {
             actions: 40,
             elapsed_s: 600,
+            memory_mib: 16,
+            processes: 1,
         };
         let ok = Mandate {
             mode: Mode::Standard,
@@ -441,6 +519,8 @@ mod tests {
             limits: Limits {
                 max_actions: 60,
                 max_duration_s: 3000,
+                max_memory_mib: 32,
+                max_processes: 2,
             },
         };
         assert_eq!(parent.can_delegate(&ok, u), Ok(()));
@@ -459,6 +539,20 @@ mod tests {
             Mandate {
                 limits: Limits {
                     max_duration_s: 3001,
+                    ..ok.limits
+                },
+                ..ok
+            },
+            Mandate {
+                limits: Limits {
+                    max_memory_mib: 49,
+                    ..ok.limits
+                },
+                ..ok
+            },
+            Mandate {
+                limits: Limits {
+                    max_processes: 4,
                     ..ok.limits
                 },
                 ..ok
@@ -507,6 +601,22 @@ mod tests {
                 ..self
             }
         }
+    }
+
+    #[test]
+    fn forma_binara_round_trip_si_validare() {
+        let m = autonomous();
+        assert_eq!(Mandate::decode(&m.encode()), Ok(m));
+        let mut b = m.encode();
+        b[0] = 9; // regim inexistent
+        assert_eq!(Mandate::decode(&b), Err(Refusal::Invalid));
+        let mut b = m.encode();
+        b[6] = 0x01; // domeniul protejat KernelAndBoot (bitul 16)
+        assert_eq!(Mandate::decode(&b), Err(Refusal::Protected));
+        let mut b = m.encode();
+        b[5] = 0x80; // bit fără domeniu
+        assert_eq!(Mandate::decode(&b), Err(Refusal::Invalid));
+        assert_eq!(Mandate::decode(&b[..31]), Err(Refusal::Invalid));
     }
 
     #[test]
