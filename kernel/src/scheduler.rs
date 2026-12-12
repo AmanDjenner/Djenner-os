@@ -6,9 +6,6 @@
 //! task-ului curent și întoarce cadrul task-ului care urmează; stub-ul assembly
 //! încarcă acea stivă și execută `iretq`.
 
-// Blocarea/trezirea și interogările sunt folosite de IPC (M7).
-#![allow(dead_code)]
-
 use crate::gdt;
 use crate::interrupts::{self, InterruptFrame};
 use crate::klog;
@@ -36,6 +33,7 @@ pub enum State {
 
 struct Task {
     id: TaskId,
+    #[allow(dead_code)] // citit de serviciul `monitor` (M8)
     name: &'static str,
     state: State,
     /// Adresa `InterruptFrame`-ului salvat (valid când task-ul nu rulează).
@@ -104,16 +102,6 @@ pub fn state(id: TaskId) -> Option<State> {
         .map(|t| t.state)
 }
 
-/// Numele unui task.
-pub fn name(id: TaskId) -> Option<&'static str> {
-    SCHED
-        .lock()
-        .tasks
-        .iter()
-        .find(|t| t.id == id)
-        .map(|t| t.name)
-}
-
 extern "sysv64" fn task_start(entry: u64) -> ! {
     // SAFETY: `entry` a fost pus de `spawn` dintr-un `fn()`.
     let f: fn() = unsafe { core::mem::transmute::<u64, fn()>(entry) };
@@ -164,6 +152,13 @@ pub fn spawn(name: &'static str, entry: fn()) -> Result<TaskId, ErrorCode> {
         frame: frame_addr,
         stack: Some(stack),
     });
+    drop(s);
+    klog!(
+        Debug,
+        Scheduler,
+        "task {id} „{name}” creat (stivă {} KiB)",
+        STACK_SIZE / 1024
+    );
     Ok(id)
 }
 
@@ -188,14 +183,14 @@ pub fn exit() -> ! {
     }
 }
 
-/// Blochează task-ul curent până când cineva apelează [`wake`].
-pub fn block_current() {
-    {
-        let mut s = SCHED.lock();
-        let c = s.current;
-        s.tasks[c].state = State::Blocked;
-    }
-    yield_now();
+/// Marchează task-ul curent ca blocat. Se apelează ținând lacătul obiectului
+/// pe care se așteaptă (ex. canalul IPC), apoi, după eliberarea lacătului,
+/// [`yield_now`]. Astfel o trezire care vine între timp nu se pierde: `wake`
+/// găsește task-ul deja blocat și îl face din nou pregătit.
+pub fn prepare_block() {
+    let mut s = SCHED.lock();
+    let c = s.current;
+    s.tasks[c].state = State::Blocked;
 }
 
 /// Trezește un task blocat.

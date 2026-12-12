@@ -37,8 +37,8 @@
 | MEM-03 | mm | `Box`/`Vec`/`String` pe heap-ul kernelului, fără scurgeri | T3 | **trece** |
 | INT-01 | int | Timerul APIC la 100 Hz: 45–55 tick-uri în 500 ms (măsurate cu TSC) | T3 | **trece** |
 | SCH-01 | sched | 3 task-uri fără cedare progresează în fiecare din 3 ferestre de 100 ms; se termină curat | T3 | **trece** |
-| IPC-01 | ipc | 10 000 de mesaje ping-pong | T3 | definit |
-| IPC-02 | ipc + cap | Trimitere fără `SEND` → `PermissionDenied` | T3 | definit |
+| IPC-01 | ipc | 10 000 de drumuri ping-pong între 2 task-uri, conținut și expeditor verificate; debit raportat | T3 | **trece** |
+| IPC-02 | ipc + cap | Fără `SEND` → `PermissionDenied`; `derive` nu crește drepturile; transfer fără `GRANT` refuzat; handle invalid; canal închis | T3 | **trece** |
 | SVC-01 | servicii | `log`/`monitor` răspund la `PING` | T3 | definit |
 
 Testele cu starea „definit” nu există încă în cod. Nu se marchează ca trecute până nu rulează.

@@ -23,17 +23,33 @@ BdsDxe: starting Boot0002 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x
 [0m[37m[40m  ACPI RSDP      : [1m[37m[40m0xf77d014
 [0m[37m[40m  ----------------------------------------------------------------------
 [1m[32m[40m  [ OK ] [1m[37m[40mBootloaderul DJENNER ruleaza direct pe firmware, fara Windows/Linux.
-[1m[32m[40m  [ OK ] [1m[37m[40mKernel incarcat: 28 KiB la 0xde71000, intrare 0xffffffff80000000
+[1m[32m[40m  [ OK ] [1m[37m[40mKernel incarcat: 108 KiB la 0xde51000, intrare 0xffffffff80000000
   [ .. ] Predau controlul kernelului DJENNER...
 boot: BootInfo predat, salt in kernel
-[    0.050046] INFO     boot: DJENNER OS v0.1.0 — kernelul a pornit
-[    0.066146] INFO     boot: DJENNER OS v0.1.0 — kernelul a pornit (consola grafică activă)
-[    0.077472] INFO     boot: BootInfo valid (versiunea 1)
-[    0.083971] INFO     cpu: ceas TSC calibrat: 2806 MHz
-[    0.090323] INFO     mem: harta memoriei: 25 regiuni, validă
-[    0.097819] INFO     mem: memorie liberă: 209 MiB în 6 regiuni
-[    0.106693] INFO     boot: kernel la 0xde71000 (fizic), 28 KiB; framebuffer 1280x800
-[    0.116343] INFO     svc: rulez 1 teste interne
-[    0.122064] INFO     svc: TEST BOOT-01 trece: kernelul primește un BootInfo valid și o hartă a memoriei corectă
-[    0.136859] INFO     svc: toate cele 1 teste trec
-[    0.142753] INFO     boot: pornire completă; sistemul este în așteptare
+[    0.050036] INFO     boot: DJENNER OS v0.1.0 — kernelul a pornit
+[    0.067458] INFO     boot: DJENNER OS v0.1.0 — kernelul a pornit (consola grafică activă)
+[    0.080311] INFO     boot: BootInfo valid (versiunea 1)
+[    0.087376] INFO     cpu: GDT + TSS încărcate (stive IST pentru #DF, NMI, #MC); IDT cu 256 de vectori
+[    0.099642] INFO     cpu: ceas TSC calibrat: 2805 MHz
+[    0.106714] INFO     mem: harta memoriei: 25 regiuni, validă
+[    0.114120] INFO     mem: memorie liberă: 209 MiB în 6 regiuni
+[    0.123137] INFO     mem: cadre fizice: 53551 libere din 65153 (209 MiB liberi)
+[    0.139235] INFO     mem: heap kernel: 8 MiB la 0xffffc00000000000
+[    0.147830] INFO     sched: scheduler round-robin pornit (cuantă = 1 tick = 10 ms)
+[    0.167874] INFO     int: APIC 0 la 0xfee00000: timer 100 Hz (630224 unități/tick, divizor 16); PIC 8259 dezactivat
+[    0.184227] INFO     boot: kernel la 0xde51000 (fizic), 108 KiB; framebuffer 1280x800
+[    0.196296] INFO     svc: rulez 10 teste interne
+[    0.202869] INFO     svc: TEST BOOT-01 trece: kernelul primește un BootInfo valid și o hartă a memoriei corectă
+[    0.219174] INFO     svc: TEST CPU-01 trece: int3 -> handler -> revenire
+[    0.228315] INFO     svc: TEST CPU-02 trece: #DF, NMI și #MC folosesc stive IST separate
+[    0.239837] INFO     svc: TEST CPU-03 trece: eroare de pagină prinsă, cu adresa corectă în CR2, și execuție reluată
+[    0.295685] INFO     svc: TEST MEM-01 trece: 10 000 de cadre alocate și eliberate, distincte, fără scurgeri
+[    0.314017] INFO     svc: TEST MEM-02 trece: map/unmap: scriere prin noua mapare, traducere, #PF după demapare
+[    0.330820] INFO     svc: TEST MEM-03 trece: heap: Vec, Box, String funcționează și memoria se recuperează
+[    0.346464] INFO     svc: TEST CPU-02b trece: depășirea stivei (pagină de gardă) -> #DF pe stiva IST, fără triple fault
+[    0.873294] INFO     int: INT-01: 51 tick-uri în 500 ms
+[    0.886091] INFO     svc: TEST INT-01 trece: timerul APIC: ~50 de tick-uri în 500 ms (±10%)
+[    1.256328] INFO     sched: SCH-01: 40 comutări de context; contoare 18775628 / 19071831 / 19973828
+[    1.272675] INFO     svc: TEST SCH-01 trece: 3 task-uri fără cedare voluntară progresează sub preempție
+[    1.286600] INFO     svc: toate cele 10 teste trec
+[    1.292811] INFO     boot: pornire completă; sistemul este în așteptare

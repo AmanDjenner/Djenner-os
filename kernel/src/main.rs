@@ -11,9 +11,11 @@ extern crate alloc;
 
 mod apic;
 mod arch;
+mod cap;
 mod console;
 mod gdt;
 mod interrupts;
+mod ipc;
 mod log;
 mod memory;
 mod pit;
@@ -372,6 +374,121 @@ static TESTS: &[Test] = &[
             } else {
                 Ok(())
             }
+        },
+    },
+    Test {
+        id: "IPC-01",
+        name: "10 000 de mesaje ping-pong între 2 task-uri pe un canal",
+        run: |_| {
+            use core::sync::atomic::{AtomicU32, Ordering};
+            use djenner_abi::cap::Handle;
+            use djenner_abi::ipc::{MessageFlags, label};
+            static SERVER_END: AtomicU32 = AtomicU32::new(0);
+            const ROUNDS: u64 = 10_000;
+            fn server() {
+                let h = loop {
+                    if let Some(h) = Handle::new(SERVER_END.load(Ordering::Acquire)) {
+                        break h;
+                    }
+                    scheduler::yield_now();
+                };
+                let mut buf = [0u8; 64];
+                while let Ok(m) = ipc::recv(h, &mut buf) {
+                    if m.label == label::SHUTDOWN {
+                        break;
+                    }
+                    let n = m.payload_len as usize;
+                    if ipc::send(h, label::PING, MessageFlags::REPLY, &buf[..n]).is_err() {
+                        break;
+                    }
+                }
+                let _ = ipc::close(h);
+            }
+            let (client, server_end) = ipc::channel_create();
+            let id = scheduler::spawn("ipc-ecou", server).map_err(|_| "spawn a eșuat")?;
+            let moved =
+                cap::transfer(server_end, id).map_err(|_| "transferul capătului a eșuat")?;
+            SERVER_END.store(moved.raw(), Ordering::Release);
+            if cap::get(server_end).is_ok() {
+                return Err("capabilitatea transferată a rămas și la emitent");
+            }
+            let start = time::uptime_ns();
+            let mut buf = [0u8; 64];
+            for i in 0..ROUNDS {
+                ipc::send(client, label::PING, MessageFlags::NONE, &i.to_le_bytes())
+                    .map_err(|_| "send a eșuat")?;
+                let m = ipc::recv(client, &mut buf).map_err(|_| "recv a eșuat")?;
+                if !m.flags.contains(MessageFlags::REPLY)
+                    || m.payload_len != 8
+                    || buf[..8] != i.to_le_bytes()
+                    || u64::from(m.sender) != id
+                {
+                    return Err("răspuns greșit");
+                }
+            }
+            let ns = (time::uptime_ns() - start).max(1);
+            ipc::send(client, label::SHUTDOWN, MessageFlags::ONEWAY, &[])
+                .map_err(|_| "shutdown")?;
+            ipc::close(client).map_err(|_| "close")?;
+            klog!(
+                Info,
+                Ipc,
+                "IPC-01: {} mesaje în {} ms ({} mesaje/s, {} ns/drum dus-întors)",
+                2 * ROUNDS,
+                ns / 1_000_000,
+                2 * ROUNDS * 1_000_000_000 / ns,
+                ns / ROUNDS
+            );
+            Ok(())
+        },
+    },
+    Test {
+        id: "IPC-02",
+        name: "drepturi: fără SEND -> PermissionDenied; drepturile nu cresc; canal închis",
+        run: |_| {
+            use djenner_abi::cap::{Handle, Rights};
+            use djenner_abi::error::ErrorCode;
+            use djenner_abi::ipc::{MessageFlags, label};
+            let (a, b) = ipc::channel_create();
+            let recv_only = ipc::derive(a, Rights::RECV).map_err(|_| "derive")?;
+            if ipc::send(recv_only, label::PING, MessageFlags::NONE, b"x")
+                != Err(ErrorCode::PermissionDenied)
+            {
+                return Err("trimitere permisă fără SEND");
+            }
+            let escalated =
+                ipc::derive(recv_only, Rights::SEND | Rights::RECV).map_err(|_| "derive")?;
+            if ipc::send(escalated, label::PING, MessageFlags::NONE, b"x")
+                != Err(ErrorCode::PermissionDenied)
+            {
+                return Err("drepturile au crescut prin derive");
+            }
+            if cap::transfer(recv_only, scheduler::current_id()) != Err(ErrorCode::PermissionDenied)
+            {
+                return Err("transfer permis fără GRANT");
+            }
+            let bogus = Handle::new(9999).ok_or("handle")?;
+            if ipc::send(bogus, label::PING, MessageFlags::NONE, b"x")
+                != Err(ErrorCode::InvalidHandle)
+            {
+                return Err("handle inexistent acceptat");
+            }
+            ipc::close(b).map_err(|_| "close")?;
+            if ipc::send(a, label::PING, MessageFlags::NONE, b"x") != Err(ErrorCode::ChannelClosed)
+            {
+                return Err("trimitere reușită spre un capăt închis");
+            }
+            let mut buf = [0u8; 8];
+            if ipc::recv(a, &mut buf) != Err(ErrorCode::ChannelClosed) {
+                return Err("recv nu raportează canalul închis");
+            }
+            for h in [escalated, recv_only, a] {
+                ipc::close(h).map_err(|_| "close")?;
+            }
+            if cap::get(a) != Err(ErrorCode::InvalidHandle) {
+                return Err("handle-ul închis este încă valid");
+            }
+            Ok(())
         },
     },
 ];
