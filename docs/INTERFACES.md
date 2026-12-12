@@ -16,6 +16,7 @@ definită aici** (și, unde e binară, în `core/abi`).
 | I9 | Interfețe interne kernel | mm / sched / int | mai jos | specificație |
 | I10 | DACP | agent ↔ agent / Plan de Control | `ai/protocol/DACP.md` | specificație |
 | I11 | ComputeBackend (HAL AI) | AI Runtime ↔ acceleratoare | mai jos | specificație |
+| I12 | Mandatul agentului (Mod Standard / Autonom) | administrator → Plan de Control → agent | `core/abi/src/mandate.rs`, docs/AUTONOMY.md | cod + teste |
 
 ## I1 — Boot
 * Bootloaderul sare în `kernel_main(info: &'static BootInfo) -> !` cu `rdi = &BootInfo`.

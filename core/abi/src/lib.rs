@@ -24,6 +24,7 @@ pub mod cap;
 pub mod error;
 pub mod ipc;
 pub mod log;
+pub mod mandate;
 pub mod syscall;
 
 /// Versiunea ABI. Se incrementează la orice schimbare incompatibilă a

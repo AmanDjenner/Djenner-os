@@ -25,6 +25,11 @@
 8. **Performanța se demonstrează, nu se promite.** Comparația cu Windows și Linux se face prin
    benchmark-uri reproductibile (timp de pornire, RAM consumat, CPU, tokens/s, latență, timp de
    încărcare a modelului).
+9. **Autonomie în interiorul unui mandat.** Un agent poate primi o sarcină în **Mod Autonom**:
+   își planifică singur pașii, instalează, configurează, modifică fișiere, colaborează cu alți
+   agenți și reîncearcă, fără aprobări intermediare. Limitele sunt mandatul aprobat de
+   administrator (domeniu de acces, limite), domeniile protejate nedelegabile, jurnalul complet
+   și oprirea de urgență. Detalii: [docs/AUTONOMY.md](docs/AUTONOMY.md), ADR-0007.
 
 ### Moduri de funcționare
 * **DJENNER Core** — kernel + servicii de sistem, fără AI. Trebuie să funcționeze singur.
@@ -105,7 +110,10 @@ Agent ──Proposal(DACP)──► Plan de Control ──► Politică ──�
 
 * Fiecare agent are o identitate și un set de capabilități **restrânse** (`Rights::restrict`).
 * Acțiunile sunt clasificate: `citire`, `modificare reversibilă`, `modificare ireversibilă`.
-  Pentru ultima categorie, aprobarea umană este obligatorie.
+* Fiecare agent lucrează sub un **mandat** (`core/abi/src/mandate.rs`). În **Mod Standard**,
+  acțiunile ireversibile cer aprobare umană. În **Mod Autonom**, aprobarea se dă o singură dată,
+  pentru mandat: acțiunile din mandat se execută direct, iar cele din afara lui sunt refuzate
+  (docs/AUTONOMY.md).
 * Kernelul nu știe ce e un agent: vede doar task-uri cu capabilități. Astfel, AI-ul nu poate
   ocoli securitatea.
 

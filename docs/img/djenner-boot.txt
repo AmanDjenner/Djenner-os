@@ -26,45 +26,45 @@ BdsDxe: starting Boot0002 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x
 [1m[32m[40m  [ OK ] [1m[37m[40mKernel incarcat: 136 KiB la 0xde41000, intrare 0xffffffff80000000
   [ .. ] Predau controlul kernelului DJENNER...
 boot: BootInfo predat, salt in kernel
-[    0.050056] INFO     boot: DJENNER OS v0.1.0 — kernelul a pornit
-[    0.063634] INFO     boot: DJENNER OS v0.1.0 — kernelul a pornit (consola grafică activă)
-[    0.075408] INFO     boot: BootInfo valid (versiunea 1)
-[    0.083892] INFO     cpu: GDT + TSS încărcate (stive IST pentru #DF, NMI, #MC); IDT cu 256 de vectori
-[    0.097951] INFO     cpu: ceas TSC calibrat: 2808 MHz
-[    0.105665] INFO     mem: harta memoriei: 25 regiuni, validă
-[    0.113716] INFO     mem: memorie liberă: 209 MiB în 6 regiuni
-[    0.123073] INFO     mem: cadre fizice: 53535 libere din 65153 (209 MiB liberi)
-[    0.139291] INFO     mem: heap kernel: 8 MiB la 0xffffc00000000000
-[    0.148457] INFO     sched: scheduler round-robin pornit (cuantă = 1 tick = 10 ms)
-[    0.168679] INFO     int: APIC 0 la 0xfee00000: timer 100 Hz (629917 unități/tick, divizor 16); PIC 8259 dezactivat
-[    0.185824] DEPANARE sched: task 1 „log” creat (stivă 16 KiB)
-[    0.198210] DEPANARE sched: task 2 „monitor” creat (stivă 16 KiB)
-[    0.208747] INFO     svc: serviciul „log” pornit (task 1)
-[    0.218545] INFO     boot: kernel la 0xde41000 (fizic), 136 KiB; framebuffer 1280x800
-[    0.229646] INFO     svc: serviciul „monitor” pornit (task 2)
-[    0.240117] INFO     svc: rulez 13 teste interne
-[    0.247575] INFO     svc: TEST BOOT-01 trece: kernelul primește un BootInfo valid și o hartă a memoriei corectă
-[    0.265101] INFO     svc: TEST CPU-01 trece: int3 -> handler -> revenire
-[    0.274865] INFO     svc: TEST CPU-02 trece: #DF, NMI și #MC folosesc stive IST separate
-[    0.288405] INFO     svc: TEST CPU-03 trece: eroare de pagină prinsă, cu adresa corectă în CR2, și execuție reluată
-[    0.350702] INFO     svc: TEST MEM-01 trece: 10 000 de cadre alocate și eliberate, distincte, fără scurgeri
-[    0.369518] INFO     svc: TEST MEM-02 trece: map/unmap: scriere prin noua mapare, traducere, #PF după demapare
-[    0.387776] INFO     svc: TEST MEM-03 trece: heap: Vec, Box, String funcționează și memoria se recuperează
-[    0.404655] INFO     svc: TEST CPU-02b trece: depășirea stivei (pagină de gardă) -> #DF pe stiva IST, fără triple fault
-[    0.923563] INFO     int: INT-01: 50 tick-uri în 500 ms
-[    0.936354] INFO     svc: TEST INT-01 trece: timerul APIC: ~50 de tick-uri în 500 ms (±10%)
-[    0.949407] DEPANARE sched: task 3 „lucru-0” creat (stivă 16 KiB)
-[    0.963656] DEPANARE sched: task 4 „lucru-1” creat (stivă 16 KiB)
-[    0.993763] DEPANARE sched: task 5 „lucru-2” creat (stivă 16 KiB)
-[    1.396399] INFO     sched: SCH-01: 49 comutări de context; contoare 24625091 / 25421473 / 24515629
-[    1.412963] INFO     svc: TEST SCH-01 trece: 3 task-uri fără cedare voluntară progresează sub preempție
-[    1.428520] DEPANARE sched: task 6 „ipc-ecou” creat (stivă 16 KiB)
-[    1.475149] INFO     ipc: IPC-01: 20000 mesaje în 34 ms (576852 mesaje/s, 3467 ns/drum dus-întors)
-[    1.493914] INFO     svc: TEST IPC-01 trece: 10 000 de mesaje ping-pong între 2 task-uri pe un canal
-[    1.510348] INFO     svc: TEST IPC-02 trece: drepturi: fără SEND -> PermissionDenied; drepturile nu cresc; canal închis
-[    1.529579] INFO     svc: STATUS log: log: activ, 0 linii scrise prin IPC
-[    1.541620] INFO     svc: STATUS monitor: monitor: funcționez de 1.541 s; 129 tick-uri timer; 20073 comutări de context; memorie liberă 201 MiB; heap liber 8145 / 8192 KiB; 3 task-uri: 0:kernel(blocat) 1:log(blocat) 2:monitor(rulează)
-[    1.576408] INFO     svc: [log, de la task 0] salut de la testul SVC-01
-[    1.589026] INFO     svc: TEST SVC-01 trece: serviciile log și monitor răspund prin IPC la PING și STATUS
-[    1.605143] INFO     svc: toate cele 13 teste trec
-[    1.613794] INFO     boot: pornire completă; sistemul este în așteptare
+[    0.050051] INFO     boot: DJENNER OS v0.1.0 — kernelul a pornit
+[    0.066521] INFO     boot: DJENNER OS v0.1.0 — kernelul a pornit (consola grafică activă)
+[    0.079827] INFO     boot: BootInfo valid (versiunea 1)
+[    0.087652] INFO     cpu: GDT + TSS încărcate (stive IST pentru #DF, NMI, #MC); IDT cu 256 de vectori
+[    0.100751] INFO     cpu: ceas TSC calibrat: 2806 MHz
+[    0.109076] INFO     mem: harta memoriei: 25 regiuni, validă
+[    0.117613] INFO     mem: memorie liberă: 209 MiB în 6 regiuni
+[    0.126870] INFO     mem: cadre fizice: 53535 libere din 65153 (209 MiB liberi)
+[    0.144509] INFO     mem: heap kernel: 8 MiB la 0xffffc00000000000
+[    0.153751] INFO     sched: scheduler round-robin pornit (cuantă = 1 tick = 10 ms)
+[    0.175866] INFO     int: APIC 0 la 0xfee00000: timer 100 Hz (631151 unități/tick, divizor 16); PIC 8259 dezactivat
+[    0.193442] DEPANARE sched: task 1 „log” creat (stivă 16 KiB)
+[    0.203384] DEPANARE sched: task 2 „monitor” creat (stivă 16 KiB)
+[    0.213374] INFO     svc: serviciul „log” pornit (task 1)
+[    0.222726] INFO     boot: kernel la 0xde41000 (fizic), 136 KiB; framebuffer 1280x800
+[    0.235588] INFO     svc: serviciul „monitor” pornit (task 2)
+[    0.245285] INFO     svc: rulez 13 teste interne
+[    0.252746] INFO     svc: TEST BOOT-01 trece: kernelul primește un BootInfo valid și o hartă a memoriei corectă
+[    0.269359] INFO     svc: TEST CPU-01 trece: int3 -> handler -> revenire
+[    0.278753] INFO     svc: TEST CPU-02 trece: #DF, NMI și #MC folosesc stive IST separate
+[    0.290896] INFO     svc: TEST CPU-03 trece: eroare de pagină prinsă, cu adresa corectă în CR2, și execuție reluată
+[    0.338866] INFO     svc: TEST MEM-01 trece: 10 000 de cadre alocate și eliberate, distincte, fără scurgeri
+[    0.356108] INFO     svc: TEST MEM-02 trece: map/unmap: scriere prin noua mapare, traducere, #PF după demapare
+[    0.372890] INFO     svc: TEST MEM-03 trece: heap: Vec, Box, String funcționează și memoria se recuperează
+[    0.395436] INFO     svc: TEST CPU-02b trece: depășirea stivei (pagină de gardă) -> #DF pe stiva IST, fără triple fault
+[    0.922508] INFO     int: INT-01: 50 tick-uri în 500 ms
+[    0.931283] INFO     svc: TEST INT-01 trece: timerul APIC: ~50 de tick-uri în 500 ms (±10%)
+[    0.946329] DEPANARE sched: task 3 „lucru-0” creat (stivă 16 KiB)
+[    0.962817] DEPANARE sched: task 4 „lucru-1” creat (stivă 16 KiB)
+[    1.003240] DEPANARE sched: task 5 „lucru-2” creat (stivă 16 KiB)
+[    1.406939] INFO     sched: SCH-01: 49 comutări de context; contoare 29064334 / 27967296 / 25397409
+[    1.425717] INFO     svc: TEST SCH-01 trece: 3 task-uri fără cedare voluntară progresează sub preempție
+[    1.444839] DEPANARE sched: task 6 „ipc-ecou” creat (stivă 16 KiB)
+[    1.497602] INFO     ipc: IPC-01: 20000 mesaje în 39 ms (508540 mesaje/s, 3932 ns/drum dus-întors)
+[    1.518157] INFO     svc: TEST IPC-01 trece: 10 000 de mesaje ping-pong între 2 task-uri pe un canal
+[    1.535415] INFO     svc: TEST IPC-02 trece: drepturi: fără SEND -> PermissionDenied; drepturile nu cresc; canal închis
+[    1.556778] INFO     svc: STATUS log: log: activ, 0 linii scrise prin IPC
+[    1.569985] INFO     svc: STATUS monitor: monitor: funcționez de 1.569 s; 130 tick-uri timer; 20072 comutări de context; memorie liberă 201 MiB; heap liber 8145 / 8192 KiB; 3 task-uri: 0:kernel(blocat) 1:log(blocat) 2:monitor(rulează)
+[    1.609027] INFO     svc: [log, de la task 0] salut de la testul SVC-01
+[    1.620408] INFO     svc: TEST SVC-01 trece: serviciile log și monitor răspund prin IPC la PING și STATUS
+[    1.638679] INFO     svc: toate cele 13 teste trec
+[    1.647634] INFO     boot: pornire completă; sistemul este în așteptare

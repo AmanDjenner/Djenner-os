@@ -23,6 +23,7 @@ sistem controlat (fără GPU obligatoriu), administrat în limba română.
 | [docs/kernel/](docs/kernel/) | Proiectarea kernelului (memorie, scheduler, IPC, HAL, securitate) |
 | [docs/adr/](docs/adr/) | Deciziile arhitecturale |
 | [ai/protocol/DACP.md](ai/protocol/DACP.md) | Protocolul de comunicare între agenți |
+| [docs/AUTONOMY.md](docs/AUTONOMY.md) | Mod Standard / Mod Autonom: mandate, domenii protejate, oprire de urgență |
 
 ## Pornire rapidă
 

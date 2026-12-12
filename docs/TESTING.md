@@ -22,6 +22,7 @@
 | ID | Componentă | Test | Nivel | Stare |
 |---|---|---|---|---|
 | ABI-01…24 | `core/abi` | Round-trip-uri, limite, invarianți, layout stabil | T1 | **trec (24/24)** |
+| MND-01…10 | `core/abi::mandate` | Mod Standard/Autonom: execuție în mandat, refuz în afara lui, domenii protejate, limite, oprire de urgență, delegare doar descrescătoare | T1 | **trec (10/10)** |
 | ELF-01…05 | `core/elf` | Validarea executabilelor ELF64 (semnătură, arhitectură, limite segmente) | T1 | **trec (5/5)** |
 | ABI-NS | `core/abi` | Compilare `x86_64-unknown-none` și `x86_64-unknown-uefi` | T2 | **trece** |
 | ENV-01 | mediu | QEMU + OVMF în container pornesc firmware-ul UEFI | manual | **trece** |

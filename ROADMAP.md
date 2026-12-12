@@ -47,6 +47,8 @@ publică în `docs/benchmarks/` doar după măsurare.
 ## v0.2 — User space
 Ring 3, `syscall`/`sysret`, încărcător ELF pentru programe, servicii mutate în user space,
 consolă de administrare în română.
+Pentru Modul Autonom (docs/AUTONOMY.md): revocarea capabilităților (arbore de derivare) și
+gruparea task-urilor unui mandat, ca oprirea de urgență să le poată îngheța sau termina împreună.
 
 ## v0.3 — Stocare și rețea
 Driver virtio-blk + sistem de fișiere simplu; virtio-net + stivă TCP/IP minimală; drivere în
@@ -59,6 +61,8 @@ acceleratoarelor; primul backend GPU opțional.
 ## v0.5 — Agenți și Plan de Control
 Agent Manager, Planning Engine, Memory Engine; DACP nativ; politici, aprobare și audit
 persistent; API și dashboard Next.js.
+Mandate (Mod Standard / Mod Autonom) gestionate din dashboard, jurnal live al acțiunilor agenților,
+butonul de oprire de urgență (pauză / oprire / revenire), rapoarte de blocaj în română.
 
 ## v1.0 — Hardware real
 Pornire pe x86-64 fizic (după validarea completă în QEMU și **doar cu aprobare**), SMP,
