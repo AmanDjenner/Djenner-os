@@ -16,6 +16,11 @@ pub const VIRTIO_NET_MODERN: u16 = 0x1041;
 /// Placa de rețea virtio „de tranziție” (expune și interfața modernă).
 pub const VIRTIO_NET_TRANSITIONAL: u16 = 0x1000;
 
+/// Discul virtio „modern” (virtio 1.x).
+pub const VIRTIO_BLK_MODERN: u16 = 0x1042;
+/// Discul virtio „de tranziție” (expune și interfața modernă).
+pub const VIRTIO_BLK_TRANSITIONAL: u16 = 0x1001;
+
 /// Un BAR (Base Address Register).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Bar {
@@ -104,6 +109,13 @@ impl DeviceInfo {
         self.vendor == VIRTIO_VENDOR
             && (self.device == VIRTIO_NET_MODERN || self.device == VIRTIO_NET_TRANSITIONAL)
             && self.class >> 16 == 0x02
+    }
+
+    /// `true` pentru un disc virtio (clasa 0x01, stocare în masă).
+    pub fn is_virtio_blk(&self) -> bool {
+        self.vendor == VIRTIO_VENDOR
+            && (self.device == VIRTIO_BLK_MODERN || self.device == VIRTIO_BLK_TRANSITIONAL)
+            && self.class >> 16 == 0x01
     }
 }
 

@@ -10,7 +10,10 @@
 //!
 //! Pornire: `agent nou` sau `porneste agent_ai --mandat <ID>`. Cu administratorul vorbește
 //! pe canalul de conversație (`vorbeste <PID> <mesaj>`); comenzi: `/sarcina <text>`,
-//! `/istoric`, `/conversatie`, `/inchide`.
+//! `/istoric`, `/conversatie`, `/inchide` și, pentru fișierele agentului (ADR-0014),
+//! `/fisiere`, `/citeste`, `/scrie`, `/partajeaza`, `/retrage`, `/citeste_partajat`.
+//! Memoria (episoade, fapte, conversație, raport) se păstrează pe disc, în spațiul
+//! agentului, și se recuperează la repornire.
 #![no_std]
 #![no_main]
 
@@ -24,9 +27,10 @@ use djenner_rt::abi::ai;
 use djenner_rt::abi::dacp;
 use djenner_rt::abi::error::ErrorCode;
 use djenner_rt::abi::ipc::{MESSAGE_MAX, MessageFlags, label};
-use djenner_rt::abi::learn::{Episode, Fact, Outcome};
+use djenner_rt::abi::learn::{self, Episode, Fact, Outcome, Stored};
 use djenner_rt::abi::mandate::{Domain, Limits, Mandate, Mode, Scope};
 use djenner_rt::abi::net;
+use djenner_rt::abi::store;
 use djenner_rt::{AgentCaps, Handle, MandateInfo};
 
 djenner_rt::entry!(main);
@@ -92,6 +96,12 @@ struct Agent {
     memory: Memory,
     task: Option<String>,
     report: Option<String>,
+    /// Faptele de mediu au fost verificate în această sesiune.
+    discovered: bool,
+    /// Serviciul `stocare` (memoria persistentă, ADR-0014); `None` = fără persistență.
+    store: Option<Handle>,
+    /// Episoadele din sesiunile anterioare (de pe disc): experiență, nu acțiuni ale sesiunii.
+    past: Vec<Episode<String>>,
 }
 
 fn ip_txt(b: &[u8]) -> String {
@@ -201,7 +211,7 @@ impl Agent {
                 self.pid_hint,
                 self.mandate_text(),
                 self.history_text(6)
-            )
+            ) + &self.past_text()
         }
     }
 
@@ -212,6 +222,9 @@ impl Agent {
                 t.push_str("; ");
             }
             let _ = write!(t, "{} = {}", f.key, f.value);
+            if !f.verified {
+                t.push_str(" (din memoria persistentă, neconfirmat în această sesiune)");
+            }
         }
         if t.is_empty() {
             t.push_str("niciunul încă");
@@ -222,10 +235,11 @@ impl Agent {
     /// Faptele de mediu verificate la pornire (memoria semantică): serverul modelului.
     fn discover(&mut self) {
         if let Ok(b) = self.ai_call(ai::STATUS, &[]) {
+            self.discovered = true;
             let s = String::from_utf8_lossy(&b).into_owned();
             if let Some(server) = s.split("server ").nth(1).and_then(|r| r.split(' ').next()) {
                 let host = server.split(':').next().unwrap_or(server).to_string();
-                self.memory.learn(
+                self.learn(
                     "numele exact în rețea al serverului llm (de folosit la ping/dns)".to_string(),
                     format!("„{host}”"),
                 );
@@ -282,7 +296,7 @@ impl Agent {
         let b = match self.net_call(net::DNS, target.trim().as_bytes()) {
             Ok(b) => b,
             Err(e) => {
-                self.memory.learn(
+                self.learn(
                     format!("„{}” există în rețea", target.trim()),
                     "nu".to_string(),
                 );
@@ -365,7 +379,7 @@ impl Agent {
                 p.extend_from_slice(&2000u32.to_le_bytes());
                 let b = self.net_call(net::PING, &p)?;
                 let us = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
-                self.memory.learn(
+                self.learn(
                     format!("„{}” răspunde la ping", arg.trim()),
                     "da".to_string(),
                 );
@@ -406,7 +420,7 @@ impl Agent {
         self.task = Some(task.to_string());
         self.report = None;
         djenner_rt::logf!("{}: sarcină primită — {task}", self.pid_hint);
-        if self.memory.facts.is_empty() {
+        if !self.discovered {
             self.discover();
         }
         let system = self.system_prompt(true);
@@ -419,8 +433,9 @@ impl Agent {
         };
         let mut prompt = format!(
             "Sarcina de la administrator: {task}\nFapte verificate (folosește-le exact): {}.\n\
-             Rețeaua e izolată: nu există internet. Alege primul pas.",
-            self.facts_text()
+             Rețeaua e izolată: nu există internet.{} Alege primul pas.",
+            self.facts_text(),
+            self.past_text()
         );
         let mut model_report = String::new();
         let mut repeats = 0;
@@ -458,7 +473,7 @@ impl Agent {
                 break;
             }
             if !ai::is_action(&action) {
-                self.memory.record(
+                self.record(
                     &action,
                     &arg,
                     Outcome::Proposed,
@@ -471,7 +486,7 @@ impl Agent {
             repeats = if key == last { repeats + 1 } else { 0 };
             last = key;
             if repeats >= 2 {
-                self.memory.record(
+                self.record(
                     &action,
                     &arg,
                     Outcome::Proposed,
@@ -487,7 +502,7 @@ impl Agent {
                 self.pid_hint,
                 outcome.ro()
             );
-            self.memory.record(&action, &arg, outcome, &detail);
+            self.record(&action, &arg, outcome, &detail);
             // Pauză de urgență / chat: administratorul poate interveni între pași.
             self.serve_chat(false);
             prompt = if outcome == Outcome::Done {
@@ -516,6 +531,7 @@ impl Agent {
             let short: String = report.chars().take(900).collect();
             let _ = djenner_rt::call(h, LOG_WRITE, short.as_bytes(), &mut reply);
         }
+        self.save_report(&report);
         self.report = Some(report);
     }
 
@@ -628,6 +644,7 @@ impl Agent {
             self.pid_hint
         );
         djenner_rt::log(&r);
+        self.save_report(&r);
         self.report = Some(r);
     }
 
@@ -640,7 +657,7 @@ impl Agent {
             return;
         };
         let text = m.text().trim().to_string();
-        self.memory.note("administrator", &text);
+        self.note("administrator", &text);
         let answer = if let Some(t) = text.strip_prefix("/sarcina") {
             let t = t.trim().to_string();
             if t.is_empty() {
@@ -669,6 +686,23 @@ impl Agent {
                     let _ = write!(t, "\n- {} = {}", f.key, f.value);
                 }
             }
+            if !self.past.is_empty() {
+                let _ = write!(
+                    t,
+                    "\nDin sesiunile anterioare (memorie persistentă, {} episoade; ultimele 10):",
+                    self.past.len()
+                );
+                for e in self.past.iter().rev().take(10).rev() {
+                    let _ = write!(
+                        t,
+                        "\n- {} „{}” → {}: {}",
+                        e.action,
+                        e.argument,
+                        e.outcome.ro(),
+                        e.detail
+                    );
+                }
+            }
             if let Some(r) = &self.report {
                 let _ = write!(t, "\nUltimul raport:\n{r}");
             }
@@ -679,17 +713,20 @@ impl Agent {
                 let _ = write!(t, "\n{who}: {s}");
             }
             t
+        } else if let Some(r) = self.file_command(&text) {
+            r
         } else if text == "/inchide" {
             if self.chat_conv != 0 {
                 let _ = self.ai_call(ai::CLOSE, &self.chat_conv.to_le_bytes());
                 self.chat_conv = 0;
             }
             self.memory.transcript.clear();
+            let _ = self.store_put(learn::FILE_CONVERSATION, b"", false);
             "Conversația a fost închisă; contextul a fost șters.".to_string()
         } else {
             self.converse(&text)
         };
-        self.memory.note("agent", &answer);
+        self.note("agent", &answer);
         let _ = m.answer(&answer);
     }
 
@@ -710,6 +747,340 @@ impl Agent {
             }
             Err(e) => format!("Nu pot vorbi cu modelul: {e}"),
         }
+    }
+}
+
+// ---------------------------------------------------------------- memoria persistentă (ADR-0014)
+
+/// Cât se citește dintr-un fișier de memorie (ultima parte, dacă e mai mare).
+const RESTORE_MAX: usize = 64 * 1024;
+
+impl Agent {
+    fn store_call(&mut self, lbl: u32, payload: &[u8]) -> Result<Vec<u8>, String> {
+        let h = self.store.ok_or("fără memorie persistentă")?;
+        let mut reply = [0u8; MESSAGE_MAX];
+        let m = djenner_rt::call(h, lbl, payload, &mut reply)
+            .map_err(|e| format!("serviciul stocare nu răspunde ({})", e.description_ro()))?;
+        let body = &reply[djenner_rt::abi::ipc::HEADER_SIZE..][..m.payload_len as usize];
+        if m.flags.contains(MessageFlags::ERROR) {
+            return Err(String::from_utf8_lossy(body).into_owned());
+        }
+        Ok(body.to_vec())
+    }
+
+    /// Scrie (sau adaugă la) un fișier al agentului, în bucăți; atomic la ultima bucată.
+    fn store_put(&mut self, name: &str, data: &[u8], append: bool) -> Result<(), String> {
+        if self.store.is_none() {
+            return Ok(());
+        }
+        let room = djenner_rt::abi::ipc::PAYLOAD_MAX - 2 - name.len();
+        let chunks: Vec<&[u8]> = if data.is_empty() {
+            alloc::vec![data]
+        } else {
+            data.chunks(room).collect()
+        };
+        let last = chunks.len() - 1;
+        for (i, c) in chunks.into_iter().enumerate() {
+            let mut flags = 0;
+            if i == 0 {
+                flags |= store::PUT_FIRST;
+                if append {
+                    flags |= store::PUT_APPEND;
+                }
+            }
+            if i == last {
+                flags |= store::PUT_LAST;
+            }
+            let mut p = Vec::with_capacity(2 + name.len() + c.len());
+            p.push(flags);
+            p.push(name.len() as u8);
+            p.extend_from_slice(name.as_bytes());
+            p.extend_from_slice(c);
+            self.store_call(store::PUT, &p)?;
+        }
+        Ok(())
+    }
+
+    /// Citește un fișier al agentului (cel mult ultimii [`RESTORE_MAX`] octeți).
+    fn store_get(&mut self, name: &str) -> Result<Vec<u8>, String> {
+        let mut out = Vec::new();
+        let mut off = 0usize;
+        let mut total = usize::MAX;
+        let mut first = true;
+        while off < total {
+            let mut p = Vec::from((off as u32).to_le_bytes());
+            p.extend_from_slice(&4000u16.to_le_bytes());
+            p.push(name.len() as u8);
+            p.extend_from_slice(name.as_bytes());
+            let r = self.store_call(store::GET, &p)?;
+            if r.len() < 4 {
+                return Err("răspuns invalid de la stocare".into());
+            }
+            total = u32::from_le_bytes([r[0], r[1], r[2], r[3]]) as usize;
+            if first && total > RESTORE_MAX {
+                // Doar ultima parte; prima linie (probabil trunchiată) e respinsă la decodare.
+                first = false;
+                off = total - RESTORE_MAX;
+                continue;
+            }
+            first = false;
+            if r.len() == 4 {
+                break;
+            }
+            off += r.len() - 4;
+            out.extend_from_slice(&r[4..]);
+        }
+        Ok(out)
+    }
+
+    /// La pornire: conectarea la stocare și recuperarea contextului.
+    fn restore(&mut self) {
+        match self.connect("stocare") {
+            Ok(h) => self.store = Some(h),
+            Err(ErrorCode::PermissionDenied) => {
+                djenner_rt::log(
+                    "agent_ai: fără memorie persistentă — mandatul nu are domeniul „spațiul de lucru”",
+                );
+                return;
+            }
+            Err(e) => {
+                djenner_rt::logf!(
+                    "agent_ai: fără memorie persistentă — serviciul stocare indisponibil ({})",
+                    e.description_ro()
+                );
+                return;
+            }
+        }
+        // Kernelul leagă procesul de spațiul lui imediat după pornire (`BIND`); dacă agentul
+        // ajunge la stocare înaintea acelui mesaj, reîncearcă scurt.
+        let mut episodes = self.store_get(learn::FILE_EPISODES);
+        for _ in 0..20 {
+            match &episodes {
+                Err(e) if e.contains("nu are spațiu de stocare") => {
+                    djenner_rt::sleep_ns(50_000_000);
+                    episodes = self.store_get(learn::FILE_EPISODES);
+                }
+                _ => break,
+            }
+        }
+        if let Err(e) = &episodes
+            && !e.contains("nu există")
+        {
+            djenner_rt::logf!("agent_ai: memoria persistentă nu este disponibilă: {e}");
+            self.store = None;
+            return;
+        }
+        let facts = self.store_get(learn::FILE_FACTS);
+        let conv = self.store_get(learn::FILE_CONVERSATION);
+        let report = self.store_get(learn::FILE_REPORT);
+        let text = |r: Result<Vec<u8>, String>| {
+            r.map(|b| String::from_utf8_lossy(&b).into_owned())
+                .unwrap_or_default()
+        };
+        let (episodes, facts, conv, report) =
+            (text(episodes), text(facts), text(conv), text(report));
+        let mut lines_e = 0;
+        for l in episodes.lines() {
+            if let Some(Stored::Episode(a, arg, o, d)) = learn::parse(l) {
+                lines_e += 1;
+                self.past.push(Episode {
+                    time_ns: 0,
+                    action: a.to_string(),
+                    argument: arg.to_string(),
+                    outcome: o,
+                    detail: d.to_string(),
+                });
+            }
+        }
+        let drop = self.past.len().saturating_sub(learn::KEEP_EPISODES);
+        self.past.drain(..drop);
+        for l in facts.lines() {
+            if let Some(Stored::Fact(k, v)) = learn::parse(l)
+                && self.memory.facts.len() < learn::KEEP_FACTS
+            {
+                self.memory.facts.push(Fact {
+                    key: k.to_string(),
+                    value: v.to_string(),
+                    verified: false,
+                });
+            }
+        }
+        for l in conv.lines() {
+            if let Some(Stored::Line(who, t)) = learn::parse(l) {
+                let who = if who == "administrator" {
+                    "administrator"
+                } else {
+                    "agent"
+                };
+                self.memory.transcript.push((who, t.to_string()));
+            }
+        }
+        let n = self.memory.transcript.len();
+        self.memory
+            .transcript
+            .drain(..n.saturating_sub(learn::KEEP_LINES));
+        if !report.trim().is_empty() {
+            self.report = Some(report);
+        }
+        // Compactare: fișierele păstrează doar ultimele înregistrări.
+        if lines_e > learn::KEEP_EPISODES {
+            let mut all = String::new();
+            for e in &self.past {
+                let _ =
+                    learn::write_episode(&mut all, &e.action, &e.argument, e.outcome, &e.detail);
+            }
+            let _ = self.store_put(learn::FILE_EPISODES, all.as_bytes(), false);
+        }
+        if n > learn::KEEP_LINES {
+            let mut all = String::new();
+            for (who, t) in &self.memory.transcript {
+                let _ = learn::write_line(&mut all, who, t);
+            }
+            let _ = self.store_put(learn::FILE_CONVERSATION, all.as_bytes(), false);
+        }
+        if self.past.is_empty() && self.memory.facts.is_empty() && self.memory.transcript.is_empty()
+        {
+            djenner_rt::log(
+                "agent_ai: memorie persistentă goală (prima pornire a acestei identități)",
+            );
+        } else {
+            djenner_rt::logf!(
+                "agent_ai: memorie recuperată după repornire: {} episoade, {} fapte, {} replici, ultimul raport: {}",
+                self.past.len(),
+                self.memory.facts.len(),
+                self.memory.transcript.len(),
+                if self.report.is_some() { "da" } else { "nu" }
+            );
+        }
+    }
+
+    /// Episoadele anterioare, pentru instrucțiunile modelului (experiență, nu acțiuni noi).
+    fn past_text(&self) -> String {
+        if self.past.is_empty() {
+            return String::new();
+        }
+        let mut t = String::from(
+            "\nExperiență din sesiunile anterioare (rezultate reale, memorie persistentă; \
+             NU sunt acțiuni ale sesiunii curente): ",
+        );
+        for e in self.past.iter().rev().take(6).rev() {
+            let _ = write!(
+                t,
+                "[{} „{}” → {}: {}] ",
+                e.action,
+                e.argument,
+                e.outcome.ro(),
+                e.detail
+            );
+        }
+        t
+    }
+
+    fn record(&mut self, action: &str, argument: &str, outcome: Outcome, detail: &str) {
+        self.memory.record(action, argument, outcome, detail);
+        let mut line = String::new();
+        let _ = learn::write_episode(&mut line, action, argument, outcome, detail);
+        if let Err(e) = self.store_put(learn::FILE_EPISODES, line.as_bytes(), true) {
+            djenner_rt::logf!("agent_ai: episodul nu a putut fi salvat: {e}");
+        }
+    }
+
+    fn learn(&mut self, key: String, value: String) {
+        self.memory.learn(key, value);
+        let mut all = String::new();
+        for f in &self.memory.facts {
+            let _ = learn::write_fact(&mut all, &f.key, &f.value);
+        }
+        let _ = self.store_put(learn::FILE_FACTS, all.as_bytes(), false);
+    }
+
+    fn note(&mut self, who: &'static str, text: &str) {
+        self.memory.note(who, text);
+        let mut line = String::new();
+        let _ = learn::write_line(&mut line, who, text);
+        let _ = self.store_put(learn::FILE_CONVERSATION, line.as_bytes(), true);
+    }
+
+    /// Comenzile administratorului pentru fișierele agentului (nu acțiuni ale modelului:
+    /// modelul nu poate scrie, șterge sau partaja fișiere).
+    fn file_command(&mut self, text: &str) -> Option<String> {
+        let mut w = text.splitn(3, ' ');
+        let cmd = w.next()?;
+        let (a, b) = (w.next().unwrap_or(""), w.next().unwrap_or("").trim());
+        if !matches!(
+            cmd,
+            "/fisiere"
+                | "/citeste"
+                | "/scrie"
+                | "/sterge"
+                | "/partajeaza"
+                | "/retrage"
+                | "/citeste_partajat"
+        ) {
+            return None;
+        }
+        if self.store.is_none() {
+            return Some("Nu am memorie persistentă (serviciul stocare sau domeniul „spațiul de lucru” lipsește).".into());
+        }
+        let short = |p: &mut Vec<u8>, s: &str| {
+            p.push(s.len().min(255) as u8);
+            p.extend_from_slice(&s.as_bytes()[..s.len().min(255)]);
+        };
+        let r = match cmd {
+            "/fisiere" => self.store_call(store::LIST, &[]).map(|b| {
+                let t = String::from_utf8_lossy(&b).replace('\t', "  ");
+                if t.trim().is_empty() {
+                    "Niciun fișier.".to_string()
+                } else {
+                    format!("Fișierele mele:\n{t}")
+                }
+            }),
+            "/citeste" if !a.is_empty() => self.store_get(a).map(|b| {
+                let t: String = String::from_utf8_lossy(&b).chars().take(1500).collect();
+                format!("{a} ({} octeți):\n{t}", b.len())
+            }),
+            "/scrie" if !a.is_empty() => self
+                .store_put(a, b.as_bytes(), false)
+                .map(|()| format!("Am scris {} octeți în {a}.", b.len())),
+            "/sterge" if !a.is_empty() => self
+                .store_call(store::DELETE, a.as_bytes())
+                .map(|_| format!("Am șters {a}.")),
+            "/partajeaza" | "/retrage" if !a.is_empty() && !b.is_empty() => {
+                let mut p = alloc::vec![u8::from(cmd == "/partajeaza")];
+                short(&mut p, a);
+                p.extend_from_slice(b.as_bytes());
+                self.store_call(store::SHARE, &p)
+                    .map(|r| String::from_utf8_lossy(&r).into_owned())
+            }
+            "/citeste_partajat" if !a.is_empty() && !b.is_empty() => {
+                let mut p = Vec::from(0u32.to_le_bytes());
+                p.extend_from_slice(&4000u16.to_le_bytes());
+                short(&mut p, a);
+                short(&mut p, b);
+                self.store_call(store::GET_SHARED, &p).map(|r| {
+                    let t: String = String::from_utf8_lossy(r.get(4..).unwrap_or(&[]))
+                        .chars()
+                        .take(1500)
+                        .collect();
+                    format!("{b} (partajat de agentul {a}):\n{t}")
+                })
+            }
+            _ => Ok(
+                "Folosire: /fisiere · /citeste <fișier> · /scrie <fișier> <text> · /sterge <fișier> · \
+                     /partajeaza <fișier> <agent> · /retrage <fișier> <agent> · \
+                     /citeste_partajat <agent> <fișier>"
+                    .to_string(),
+            ),
+        };
+        Some(match r {
+            Ok(t) => t,
+            Err(e) => format!("Stocarea a refuzat: {e}"),
+        })
+    }
+
+    fn save_report(&mut self, report: &str) {
+        let short: String = report.chars().take(3000).collect();
+        let _ = self.store_put(learn::FILE_REPORT, short.as_bytes(), false);
     }
 }
 
@@ -822,7 +1193,7 @@ impl Agent {
             "{}: sub-agent DACP #{pid} verificat (identitate de la kernel, sub-mandat confirmat): {caps}",
             self.pid_hint
         );
-        self.memory.learn(
+        self.learn(
             "sub-agentul DACP".to_string(),
             format!(
                 "#{pid}, știe: {}",
@@ -903,7 +1274,11 @@ fn main() -> i64 {
         },
         task: None,
         report: None,
+        discovered: false,
+        store: None,
+        past: Vec::new(),
     };
+    a.restore();
     djenner_rt::logf!(
         "agent_ai: pornit sub mandat ({}); aștept o sarcină",
         a.mandate_text()

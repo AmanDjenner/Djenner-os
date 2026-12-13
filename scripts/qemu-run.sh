@@ -61,6 +61,10 @@ ARGS=(
 )
 source "$ROOT/scripts/qemu-net.sh"
 ARGS+=("${NET_ARGS[@]}")
+# Testele pornesc implicit cu un disc de date gol; scripts/persist-test.sh îl păstrează.
+[[ "$MODE" == "test" ]] && : "${DJENNER_DISK_FRESH:=1}"
+source "$ROOT/scripts/qemu-disk.sh"
+ARGS+=("${DISK_ARGS[@]}")
 if [[ -n "$OVMF_VARS_SRC" ]]; then
   cp "$OVMF_VARS_SRC" "$TARGET_DIR/ovmf-vars.fd"
   ARGS+=(-drive "if=pflash,format=raw,file=$TARGET_DIR/ovmf-vars.fd")

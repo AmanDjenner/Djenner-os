@@ -191,14 +191,21 @@ fn handle(pid: TaskId, call: Syscall, a: [u64; 6]) -> Result<u64, ErrorCode> {
                 .ok()
                 .and_then(LogLevel::from_raw)
                 .ok_or(ErrorCode::InvalidArgument)?;
-            let sub = u8::try_from(a[1])
+            // Subsistemul e validat (compatibilitate), dar o linie a unui proces e mereu
+            // „Servicii”: un proces nu poate semna ca „Securitate” sau „Kernel” (G2).
+            u8::try_from(a[1])
                 .ok()
                 .and_then(Subsystem::from_raw)
                 .ok_or(ErrorCode::InvalidArgument)?;
             let (buf, len) = read_user::<512>(pml4, a[2], a[3])?;
             let text = core::str::from_utf8(&buf[..len]).map_err(|_| ErrorCode::InvalidArgument)?;
             let name = process::name_of(pid).unwrap_or("?");
-            crate::log::log(level, sub, format_args!("[{name}#{pid}] {text}"));
+            let clean = crate::log::sanitize(text);
+            crate::log::log(
+                level,
+                Subsystem::Services,
+                format_args!("[{name}#{pid}] {clean}"),
+            );
             Ok(0)
         }
         Syscall::Yield => {

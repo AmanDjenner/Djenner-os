@@ -30,6 +30,7 @@ pub mod learn;
 pub mod log;
 pub mod mandate;
 pub mod net;
+pub mod store;
 pub mod syscall;
 pub mod sysinfo;
 

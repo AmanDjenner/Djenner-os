@@ -19,12 +19,14 @@ done
 
 source "$ROOT/scripts/qemu-net.sh"
 run() {
+  # Fiecare pornire are discul ei de date, gol (ADR-0013).
+  DJENNER_DISK="$TARGET_DIR/image/date-$1.img" DJENNER_DISK_FRESH=1 source "$ROOT/scripts/qemu-disk.sh"
   local label="$1"; shift
   local log="$TARGET_DIR/image/serial-$label.log"
   local rc=0
   timeout "$TIMEOUT_S" qemu-system-x86_64 -machine q35 -m 256M -cpu max \
     -drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE" \
-    "$@" "${NET_ARGS[@]}" \
+    "$@" "${NET_ARGS[@]}" "${DISK_ARGS[@]}" \
     -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
     -no-reboot -display none -serial "file:$log" || rc=$?
   local summary
@@ -37,5 +39,7 @@ run() {
 }
 
 run cd -cdrom "$ISO"
-run disc-brut -drive "format=raw,file=$ISO,if=virtio"
+# Discul de pornire e tot virtio-blk, la 00:07 (după discul de date de la 00:06):
+# serviciul `stocare` trebuie să-l ignore și să folosească discul de date.
+run disc-brut -drive "if=none,id=boot,format=raw,file=$ISO" -device virtio-blk-pci,drive=boot,addr=0x7,bootindex=0
 echo "REZULTAT: imaginea pornește ca CD și ca disc brut"

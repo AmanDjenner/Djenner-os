@@ -11,6 +11,8 @@ autobins = true
 [dependencies]
 djenner-rt = { path = "../rt" }
 djenner-abi = { path = "../../core/abi" }
+# DJFS și lanțul jurnalului (ADR-0013), testate pe host.
+djenner-store = { path = "../../core/store" }
 # Stiva TCP/IP a serviciului `retea` (ADR-0010): bibliotecă matură, no_std.
 smoltcp = { version = "0.12", default-features = false, features = [
     "alloc", "medium-ethernet", "proto-ipv4", "proto-dhcpv4", "proto-dns",

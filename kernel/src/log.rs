@@ -55,6 +55,20 @@ pub fn since(after: u64) -> Vec<(u64, u64, LogLevel, String)> {
         .collect()
 }
 
+/// Neutralizează textul venit de la un proces (G1): fără caractere de control, deci fără
+/// linii noi care să imite liniile kernelului. `\n` devine `⏎`, restul devin `·`.
+pub fn sanitize(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '\n' | '\r' => '⏎',
+            c if c.is_control() => '·',
+            // Caractere de control ale direcției textului (pot inversa vizual o linie).
+            '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' => '·',
+            c => c,
+        })
+        .collect()
+}
+
 pub fn log(level: LogLevel, subsystem: Subsystem, args: fmt::Arguments<'_>) {
     write_line(level, subsystem, args, false);
 }

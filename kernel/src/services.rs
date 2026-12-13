@@ -73,6 +73,12 @@ pub fn start() -> Result<(), ErrorCode> {
         Rights::READ,
     );
     register("monitor", "monitor", Domain::Services, alloc::vec![sysinfo])?;
+    // Serviciul de stocare pornește doar dacă există un disc virtio (ADR-0013). Accesul
+    // clienților cere domeniul „spațiul de lucru”; spațiul de nume îl dă kernelul (`BIND`).
+    if let Some(disk) = crate::pci::virtio_blk() {
+        let dev = Cap::new(ObjectKind::Device, u64::from(disk.address), Rights::MANAGE);
+        register("stocare", "stocare", Domain::Workspace, alloc::vec![dev])?;
+    }
     // Serviciul de rețea pornește doar dacă există o placă virtio-net (ADR-0010).
     if let Some(nic) = crate::pci::virtio_net() {
         let dev = Cap::new(ObjectKind::Device, u64::from(nic.address), Rights::MANAGE);
@@ -181,6 +187,17 @@ pub fn post(name: &str, lbl: u32, payload: &[u8]) -> Result<(), ErrorCode> {
         .map(|e| e.client)
         .ok_or(ErrorCode::NotFound)?;
     ipc::post(crate::cap::get(client)?, lbl, payload)
+}
+
+/// Capabilitatea de trimitere către serviciul `name`, pentru firele kernelului care nu au
+/// handle-ul în spațiul lor de capabilități (ex. `jurnal-disc`, ca la `pci::bind`).
+pub fn client_cap(name: &str) -> Option<crate::cap::Cap> {
+    let client = REGISTRY
+        .lock()
+        .iter()
+        .find(|e| e.name == name)
+        .map(|e| e.client)?;
+    crate::cap::get(client).ok()
 }
 
 /// Statisticile întoarse de syscall-ul `SystemInfo`.

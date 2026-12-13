@@ -172,6 +172,17 @@ pub fn create(task: &str, rules: Mandate, parent: Option<u64>) -> Result<u64, Re
     insert("test", task, rules, delegation, parent)
 }
 
+/// Ca [`create`], dar cu numele dat (numele dă și spațiul de stocare al agenților, ADR-0013).
+pub fn create_named(
+    name: &str,
+    task: &str,
+    rules: Mandate,
+    parent: Option<u64>,
+) -> Result<u64, Refusal> {
+    let delegation = rules.scope.contains(Domain::Agents);
+    insert(name, task, rules, delegation, parent)
+}
+
 fn insert(
     name: &str,
     task: &str,

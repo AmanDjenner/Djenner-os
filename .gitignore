@@ -9,3 +9,5 @@ node_modules/
 
 # Modele de limbaj descărcate local (mari; nu intră în git)
 models/
+# Discul de date persistent al mașinii virtuale interactive (ADR-0013).
+data/

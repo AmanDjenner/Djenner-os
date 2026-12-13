@@ -93,6 +93,23 @@ const COMMANDS: &[(&str, &str)] = &[
     ("ping <adresa|nume>", "4 cereri ICMP echo"),
     ("dns <domeniu>", "rezolvă un nume (DNS)"),
     ("conexiuni", "conexiunile TCP deschise"),
+    ("Stocare persistentă (disc virtio)", ""),
+    (
+        "stocare",
+        "starea discului, a DJFS și a jurnalului persistent",
+    ),
+    (
+        "fisiere [agent]",
+        "spațiile de stocare / fișierele unui agent",
+    ),
+    (
+        "jurnal disc [n]",
+        "ultimele n înregistrări din jurnalul persistent",
+    ),
+    (
+        "verifica stocare",
+        "verifică sumele de control și lanțul jurnalului",
+    ),
     ("Agenți AI (model local)", ""),
     ("agent nou", "model + mandat + sarcină → pornește agent_ai"),
     ("agenti", "agenții care rulează"),
@@ -383,7 +400,13 @@ pub fn execute(line: &str) -> bool {
         "cereri" => admin::requests(),
         "aproba" => report(admin::decide(arg, true)),
         "respinge" => report(admin::decide(arg, false)),
+        "jurnal" if arg.starts_with("disc") => {
+            report(admin::disk_journal(arg.trim_start_matches("disc")))
+        }
         "jurnal" => report(admin::journal(arg).map(|_| ())),
+        "stocare" => report(admin::storage_status()),
+        "fisiere" => report(admin::storage_files(arg)),
+        "verifica" if arg == "stocare" => report(admin::storage_verify()),
         "spune" => report(admin::tell(arg).map(|_| ())),
         "retea" => report(admin::net_overview()),
         "interfete" => report(admin::net_interfaces()),

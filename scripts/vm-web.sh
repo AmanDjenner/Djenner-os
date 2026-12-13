@@ -23,9 +23,11 @@ fi
 echo "DJENNER OS pornește. Deschideți: http://localhost:6080/vnc.html?autoconnect=1&resize=scale"
 echo "Jurnalul serial apare mai jos. Comanda „oprire” din consolă închide mașina virtuală."
 source "$ROOT/scripts/qemu-net.sh"
+# Discul de date persistent al mașinii interactive (păstrat între reporniri).
+DJENNER_DISK="${DJENNER_DISK:-$ROOT/data/djenner-date.img}" source "$ROOT/scripts/qemu-disk.sh"
 qemu-system-x86_64 -machine q35 -m 512M -cpu max \
   -drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE" \
   -cdrom "$TARGET_DIR/image/djenner-os.iso" \
   -vnc "$VNC_LISTEN:0" -serial stdio \
   -monitor unix:/tmp/djenner-monitor,server,nowait \
-  "${NET_ARGS[@]}"
+  "${NET_ARGS[@]}" "${DISK_ARGS[@]}"

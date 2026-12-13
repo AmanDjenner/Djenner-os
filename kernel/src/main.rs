@@ -31,6 +31,8 @@ mod scheduler;
 mod serial;
 mod services;
 mod shell;
+mod storage;
+mod storetests;
 mod sync;
 mod syscall;
 mod tests;
@@ -125,6 +127,8 @@ pub extern "sysv64" fn kernel_entry(info: *const BootInfo) -> ! {
     if let Err(e) = services::start() {
         panic!("serviciile nu au pornit: {}", e.description_ro());
     }
+    storage::wait_ready();
+    storage::start();
     klog!(
         Info,
         Boot,
@@ -140,6 +144,7 @@ pub extern "sysv64" fn kernel_entry(info: *const BootInfo) -> ! {
         &[
             TESTS,
             usertests::TESTS,
+            storetests::TESTS,
             consoletests::TESTS,
             nettests::TESTS,
             aitests::TESTS,

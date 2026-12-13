@@ -118,6 +118,12 @@ pub fn start(arg: &str) -> Result<TaskId, String> {
     if let Some((console_end, _)) = chat {
         CHATS.lock().insert(pid, console_end);
     }
+    // Identitatea de stocare (ADR-0013): spațiul agentului vine din numele mandatului.
+    if let Some(m) = mandate_id
+        && crate::storage::available()
+    {
+        crate::storage::bind(pid, m);
+    }
     say!(console::GREEN, "  proces {pid} „{name}” pornit în inelul 3");
     match mandate_id {
         Some(m) => say!(console::CYAN, " sub mandatul {m}\n"),
@@ -125,6 +131,15 @@ pub fn start(arg: &str) -> Result<TaskId, String> {
     }
     for g in granted {
         say!(console::GRAY, "    capabilitate: {g}\n");
+    }
+    if let Some(m) = mandate_id
+        && crate::storage::available()
+    {
+        say!(
+            console::GRAY,
+            "    stocare persistentă: spațiul {} (cu domeniul „spațiul de lucru” în mandat)\n",
+            crate::storage::namespace_of(m)
+        );
     }
     say!(
         console::GRAY,
@@ -1086,6 +1101,116 @@ pub fn ai_model(arg: &str) -> Result<(), String> {
         console::GREEN,
         "  serviciul ai folosește acum {host}:{port}\n"
     );
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// stocare (serviciul `stocare`, ADR-0013)
+
+fn storage_call(lbl: u32, payload: &[u8]) -> Result<String, String> {
+    if !crate::storage::available() {
+        return Err("serviciul stocare nu rulează (niciun disc virtio atașat)".to_string());
+    }
+    crate::storage::call(lbl, payload).map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+
+/// `stocare`: starea discului, a DJFS și a jurnalului persistent.
+pub fn storage_status() -> Result<(), String> {
+    let text = storage_call(djenner_abi::store::STATUS, &[])?;
+    say!(console::WHITE, "  {text}\n");
+    let lost = crate::storage::lost();
+    if lost > 0 {
+        say!(
+            console::YELLOW,
+            "  {lost} linii de jurnal s-au pierdut înainte de predarea către disc (marcate „GOL”)\n"
+        );
+    }
+    Ok(())
+}
+
+/// `fisiere [agent]`: spațiile de stocare sau fișierele unui agent.
+pub fn storage_files(arg: &str) -> Result<(), String> {
+    let arg = arg.trim();
+    let ns = if arg.is_empty() {
+        String::new()
+    } else if arg == "sistem" || arg.starts_with("agent/") {
+        arg.to_string()
+    } else {
+        format!("agent/{arg}")
+    };
+    let text = storage_call(djenner_abi::store::LIST_NS, ns.as_bytes())?;
+    if ns.is_empty() {
+        say!(
+            console::CYAN,
+            "  {:<32} {:>7} {:>10}\n",
+            "SPAȚIU",
+            "FIȘIERE",
+            "OCTEȚI"
+        );
+        for l in text.lines() {
+            let mut f = l.split('\t');
+            let (a, b, c) = (
+                f.next().unwrap_or(""),
+                f.next().unwrap_or(""),
+                f.next().unwrap_or(""),
+            );
+            say!(console::WHITE, "  {a:<32} {b:>7} {c:>10}\n");
+        }
+        say!(
+            console::GRAY,
+            "  detalii: fisiere <agent> (numele mandatului)\n"
+        );
+        return Ok(());
+    }
+    if text.trim().is_empty() {
+        say!(console::GRAY, "  {ns}: niciun fișier\n");
+        return Ok(());
+    }
+    say!(console::CYAN, "  {ns}\n");
+    for l in text.lines() {
+        let mut f = l.split('\t');
+        let name = f.next().unwrap_or("");
+        let size = f.next().unwrap_or("");
+        let shares = f.next().unwrap_or("");
+        let flag = f.next().unwrap_or("");
+        let shared = if shares.is_empty() {
+            String::new()
+        } else {
+            format!("  partajat cu: {shares}")
+        };
+        say!(console::WHITE, "  {name:<40} {size:>8} o  {flag}{shared}\n");
+    }
+    Ok(())
+}
+
+/// `jurnal disc [n]`: ultimele înregistrări din jurnalul persistent.
+pub fn disk_journal(arg: &str) -> Result<(), String> {
+    let arg = arg.trim();
+    let n: u16 = if arg.is_empty() {
+        20
+    } else {
+        parse_id(arg, "jurnal disc [număr]")?.min(200) as u16
+    };
+    crate::storage::flush();
+    let text = storage_call(djenner_abi::store::JOURNAL_TAIL, &n.to_le_bytes())?;
+    for l in text.lines() {
+        say!(console::WHITE, "  {l}\n");
+    }
+    Ok(())
+}
+
+/// `verifica stocare`: sumele de control ale tuturor fișierelor și lanțul jurnalului.
+pub fn storage_verify() -> Result<(), String> {
+    crate::storage::flush();
+    let text = storage_call(djenner_abi::store::VERIFY, &[])?;
+    for l in text.lines() {
+        let c = if l.contains("COMPROMIS") || l.contains("CORUPȚIE") {
+            console::RED
+        } else {
+            console::GREEN
+        };
+        say!(c, "  {l}\n");
+    }
     Ok(())
 }
 

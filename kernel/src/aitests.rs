@@ -55,11 +55,19 @@ pub(crate) fn plain(s: &str) -> String {
 }
 
 /// `agent nou` cu răspunsurile date (regim, domenii, sarcină).
-fn new_agent(mode: &str, domains: &str, task: &str) -> Result<(u64, u64), &'static str> {
-    new_agent_d(mode, domains, "nu", task)
+/// `name` = numele mandatului, deci și spațiul de stocare al agentului (ADR-0013): fiecare
+/// test are al lui, ca memoria persistentă a unui test să nu influențeze testul următor.
+fn new_agent(
+    name: &str,
+    mode: &str,
+    domains: &str,
+    task: &str,
+) -> Result<(u64, u64), &'static str> {
+    new_agent_d(name, mode, domains, "nu", task)
 }
 
 fn new_agent_d(
+    name: &str,
     mode: &str,
     domains: &str,
     delegation: &str,
@@ -67,7 +75,7 @@ fn new_agent_d(
 ) -> Result<(u64, u64), &'static str> {
     let answers = [
         "",
-        "test-ai",
+        name,
         "test agent ai",
         mode,
         domains,
@@ -336,6 +344,7 @@ pub static TESTS: &[Test] = &[
         run: |_| {
             let from = log::last_seq();
             let (pid, m) = new_agent(
+                "test-agt01",
                 "autonom",
                 "lucru,retea",
                 "Verifică dacă serverul llm răspunde la ping, apoi încheie cu un raport scurt.",
@@ -378,7 +387,7 @@ pub static TESTS: &[Test] = &[
         name: "mandat fără domeniul rețea: kernelul refuză accesul la model; agentul raportează blocajul",
         run: |_| {
             let from = log::last_seq();
-            let (pid, m) = new_agent("standard", "lucru", "Verifică serverul llm.")?;
+            let (pid, m) = new_agent("test-agt02", "standard", "lucru", "Verifică serverul llm.")?;
             let ok = wait_journal(from, "RAPORT DE BLOCAJ (agent_ai)", 10_000);
             let refused = log::since(from).iter().any(|l| {
                 l.3.contains(&alloc::format!("agent_ai#{pid}: conectarea la un serviciu"))
@@ -399,6 +408,7 @@ pub static TESTS: &[Test] = &[
         name: "oprirea de urgență în timpul unei cereri către model: agentul oprit, serviciul ai intact",
         run: |_| {
             let (pid, m) = new_agent(
+                "test-agt03",
                 "autonom",
                 "lucru,retea",
                 "Scrie în jurnal starea mandatului, apoi verifică serverul llm.",
@@ -525,6 +535,7 @@ pub static TESTS: &[Test] = &[
         run: |_| {
             let from = log::last_seq();
             let (pid, m) = new_agent_d(
+                "test-agt04",
                 "autonom",
                 "lucru,retea,agenti",
                 "da",

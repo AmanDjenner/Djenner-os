@@ -224,7 +224,7 @@ fn on_irq(frame: &mut interrupts::InterruptFrame) {
     }
 }
 
-/// Enumeră magistrala 0 și pregătește dispozitivele de rețea virtio.
+/// Enumeră magistrala 0 și pregătește dispozitivele virtio (rețea și disc).
 pub fn init() {
     let mut found = Vec::new();
     let mut vector = FIRST_VECTOR;
@@ -276,6 +276,22 @@ pub fn init() {
                     info.device,
                     info.irq_vector
                 );
+            } else if info.is_virtio_blk() {
+                // Discul virtio (ADR-0013): driverul din `stocare` interoghează, fără MSI-X.
+                info.bars = bars(a);
+                let cmd = read32(a, 0x04) & 0xFFFF;
+                write32(
+                    a,
+                    0x04,
+                    cmd | CMD_MEMORY | CMD_BUS_MASTER | CMD_INTX_DISABLE,
+                );
+                klog!(
+                    Info,
+                    Drivers,
+                    "PCI {dev:02x}.{func}: disc virtio {:04x}:{:04x}",
+                    info.vendor,
+                    info.device
+                );
             }
             found.push(&*alloc::boxed::Box::leak(alloc::boxed::Box::new(Device {
                 info,
@@ -312,6 +328,15 @@ pub fn virtio_net() -> Option<DeviceInfo> {
         .lock()
         .iter()
         .find(|d| d.info.is_virtio_net())
+        .map(|d| d.info)
+}
+
+/// Primul disc virtio, dacă există.
+pub fn virtio_blk() -> Option<DeviceInfo> {
+    DEVICES
+        .lock()
+        .iter()
+        .find(|d| d.info.is_virtio_blk())
         .map(|d| d.info)
 }
 
