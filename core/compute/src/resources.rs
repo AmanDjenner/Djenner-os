@@ -398,6 +398,17 @@ impl Pool {
         Ok(())
     }
 
+    /// Nodul răspunde din nou (raportat de gateway).
+    pub fn node_up(&mut self, id: u16) -> Result<(), ResError> {
+        let n = self
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == id)
+            .ok_or(ResError::NotFound)?;
+        n.down_since = None;
+        Ok(())
+    }
+
     /// Nodul e în rutare acum.
     pub fn routable(&self, id: u16, now_ms: u64) -> bool {
         self.nodes.iter().any(|n| n.id == id && n.usable(now_ms))
@@ -515,6 +526,10 @@ mod tests {
             p.acquire(None, false, &[2], 2_000),
             Err(ResError::NoInference { busy: false })
         );
+        // Raportat din nou funcțional: revine imediat.
+        p.node_up(1).unwrap();
+        assert!(p.routable(1, 2_001));
+        p.node_down(1, 1_000).unwrap();
         // După RETRY_MS nodul e reîncercat; un succes îl readuce definitiv.
         let r = p.acquire(None, false, &[2], 1_000 + RETRY_MS).unwrap();
         assert_eq!(r.node, 1);

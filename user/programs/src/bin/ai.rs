@@ -6,6 +6,13 @@
 //!
 //! Abstracția de calcul (ADR-0015): `INFER` (cerere fără stare `AIRequest` → `AIResponse`,
 //! independentă de motor) și `BACKENDS` (backend-urile CPU/GPU/NPU cu starea lor reală).
+//!
+//! Gateway-ul AI (ADR-0016 §2, modulul `gateway` de mai jos): un singur server de model
+//! servește mai mulți agenți simultan — fiecare cerere e o mașină de stări asincronă (tichet
+//! de la `resurse` → DNS → conexiune → trimitere → primire), cu termen, o singură reîncercare
+//! pe alt nod (doar dacă nu s-a primit nimic), flux SSE (`INFER_START`/`INFER_POLL`) și
+//! evidența consumului pe proces (`USAGE`, raportată registrului). Agenții nu pot ocoli
+//! gateway-ul: `retea` refuză conexiunile lor directe la punctele de inferență.
 //! Furnizori: `openai-compat-http` (orice server compatibil OpenAI; azi llama.cpp pe CPU,
 //! la distanță) și `cpu-nativ` (nuclee int8 verificate la pornire, fără model). GPU și NPU
 //! nu au furnizor: raportate „neimplementat”, cererile „GPU obligatoriu” sunt refuzate.
@@ -19,15 +26,13 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use djenner_compute::cpu::{self, NativeCpu};
-use djenner_compute::provider::{InferenceProvider, ProviderInfo, RouteError, candidates};
+use djenner_compute::provider::{InferenceProvider, ProviderInfo};
 use djenner_rt::Handle;
 use djenner_rt::abi::ai;
-use djenner_rt::abi::compute::{
-    self as cmp, AIRequest, AIResponse, BackendInfo, BackendKind, BackendStatus, Location,
-};
+use djenner_rt::abi::compute::{self as cmp, BackendInfo, BackendKind, BackendStatus, Location};
 use djenner_rt::abi::ipc::{MESSAGE_MAX, MessageFlags, PAYLOAD_MAX, label};
 use djenner_rt::abi::net;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 djenner_rt::entry!(main);
 djenner_rt::global_heap!();
@@ -40,6 +45,10 @@ const MAX_CONVS_PER_OWNER: usize = 4;
 const MAX_CONVS: usize = 64;
 const MAX_RESPONSE: usize = 64 * 1024;
 const REQUEST_TIMEOUT_NS: u64 = 120_000_000_000;
+
+// Modulul stă în `ai/` ca să nu fie descoperit ca program separat (cargo și imaginea de boot).
+#[path = "ai/gateway.rs"]
+mod gateway;
 
 struct Conv {
     system: String,
@@ -63,6 +72,8 @@ struct Ai {
     native_mops: u64,
     /// Ultima stare cunoscută a serverului de model.
     http_ok: bool,
+    /// Gateway-ul: cererile în curs, fluxurile, evidența.
+    gw: gateway::State,
 }
 
 fn answer(to: Handle, lbl: u32, ok: bool, data: &[u8]) {
@@ -241,122 +252,6 @@ impl Ai {
         Ok(id)
     }
 
-    fn chat(
-        &mut self,
-        owner: u32,
-        conv: u32,
-        max_tokens: u16,
-        mode: u8,
-        text: &str,
-    ) -> Result<String, String> {
-        let c = self
-            .convs
-            .get_mut(&(owner, conv))
-            .ok_or("conversația nu există")?;
-        c.messages.push(("user", text.to_string()));
-        // Contextul: instrucțiunile de sistem + ultimele mesaje, în limita de caractere.
-        let mut msgs: Vec<Value> = Vec::new();
-        let mut used = 0;
-        for (role, m) in c.messages.iter().rev() {
-            used += m.chars().count();
-            if used > CONTEXT_CHARS && !msgs.is_empty() {
-                break;
-            }
-            msgs.push(json!({"role": role, "content": m}));
-        }
-        if !c.system.is_empty() {
-            msgs.push(json!({"role": "system", "content": c.system}));
-        }
-        msgs.reverse();
-        // Pașii de plan: determinist; conversația: puțină variație.
-        let temperature = if mode == ai::MODE_STEP { 0 } else { 200 };
-        let start = djenner_rt::clock_ns();
-        let r = self.complete(msgs, max_tokens, mode == ai::MODE_STEP, temperature);
-        self.last_ms = (djenner_rt::clock_ns() - start) / 1_000_000;
-        let c = self
-            .convs
-            .get_mut(&(owner, conv))
-            .ok_or("conversația a dispărut")?;
-        match r {
-            Ok(text) => {
-                c.messages.push(("assistant", text.clone()));
-                djenner_rt::logf!(
-                    "ai: procesul {owner}, conversația {conv}: răspuns în {} ms ({} caractere)",
-                    self.last_ms,
-                    text.chars().count()
-                );
-                Ok(text)
-            }
-            Err(e) => {
-                c.messages.pop(); // mesajul fără răspuns nu rămâne în context
-                djenner_rt::logf!("ai: procesul {owner}, conversația {conv}: eroare — {e}");
-                Err(e)
-            }
-        }
-    }
-
-    /// O completare prin serverul compatibil OpenAI (furnizorul `openai-compat-http`).
-    fn complete(
-        &mut self,
-        msgs: Vec<Value>,
-        max_tokens: u16,
-        step: bool,
-        temperature_milli: u16,
-    ) -> Result<String, String> {
-        let mut req = json!({
-            "messages": msgs,
-            "max_tokens": max_tokens.clamp(16, 1024),
-            "temperature": f64::from(temperature_milli.min(2000)) / 1000.0,
-            "stream": false,
-        });
-        let mode = if step { ai::MODE_STEP } else { ai::MODE_TEXT };
-        if mode == ai::MODE_STEP {
-            let mut schema = String::new();
-            let _ = ai::step_schema(&mut schema);
-            let schema: Value =
-                serde_json::from_str(&schema).map_err(|_| "schema internă invalidă")?;
-            req["response_format"] = json!({
-                "type": "json_schema",
-                "json_schema": {"name": "pas", "schema": schema},
-            });
-        }
-        let body = serde_json::to_vec(&req).map_err(|_| "cererea nu a putut fi codificată")?;
-        self.requests += 1;
-        let r = self
-            .http("POST", "/v1/chat/completions", &body)
-            .and_then(|b| {
-                let v: Value = serde_json::from_slice(&b)
-                    .map_err(|_| "modelul a răspuns cu JSON invalid".to_string())?;
-                if let Some(e) = v["error"]["message"].as_str() {
-                    return Err(format!("serverul modelului a raportat o eroare: {e}"));
-                }
-                let content = v["choices"][0]["message"]["content"]
-                    .as_str()
-                    .ok_or("răspunsul modelului nu conține text")?;
-                if v["choices"][0]["finish_reason"].as_str() == Some("length")
-                    && mode == ai::MODE_STEP
-                {
-                    return Err(
-                        "răspunsul modelului a fost trunchiat (limita de tokeni)".to_string()
-                    );
-                }
-                Ok(content.trim().to_string())
-            });
-        match &r {
-            Ok(_) => {
-                self.ok += 1;
-                self.http_ok = true;
-            }
-            Err(e) => {
-                self.errors += 1;
-                if e.contains("contactat") || e.contains("nu a răspuns") {
-                    self.http_ok = false;
-                }
-            }
-        }
-        r
-    }
-
     /// Furnizorii, în ordinea fixă: 0 = `openai-compat-http`, 1 = `cpu-nativ`, apoi GPU și
     /// NPU (fără furnizor: neimplementat).
     fn providers(&self) -> Vec<ProviderInfo> {
@@ -426,181 +321,6 @@ impl Ai {
         }
         out.truncate(at);
         out
-    }
-
-    /// `INFER`: cerere fără stare, rutată după backend-ul cerut (ADR-0015).
-    fn infer(&mut self, sender: u32, p: &[u8]) -> Result<Vec<u8>, String> {
-        let req = AIRequest::decode(p).map_err(|_| "cerere AIRequest invalidă".to_string())?;
-        let params = req.params;
-        let infos = self.providers();
-        let order = candidates(&infos, params.prefer, params.required);
-        let mut out = alloc::vec![0u8; PAYLOAD_MAX];
-        let refuse = |why: String, out: &mut Vec<u8>| {
-            let n = AIResponse {
-                outcome: cmp::Outcome::Refused,
-                backend: params.prefer.unwrap_or(BackendKind::Cpu),
-                fallback: false,
-                elapsed_ms: 0,
-                provider: "-",
-                node: "-",
-                text: &why,
-            }
-            .encode(out)
-            .unwrap_or(0);
-            out.truncate(n);
-        };
-        let order = match order {
-            Ok(o) => o,
-            Err(e @ RouteError::RequiredUnavailable(_)) => {
-                djenner_rt::logf!("ai: INFER de la procesul {sender} refuzată — {}", e.ro());
-                refuse(e.ro(), &mut out);
-                return Ok(out);
-            }
-            Err(e) => {
-                refuse(e.ro(), &mut out);
-                return Ok(out);
-            }
-        };
-        let mut last = String::new();
-        for (i, fallback) in order {
-            let start = djenner_rt::clock_ns();
-            let r = match i {
-                0 => {
-                    let msgs: Vec<Value> = req
-                        .messages()
-                        .map(|(role, text)| json!({"role": role.api_name(), "content": text}))
-                        .collect();
-                    self.complete(
-                        msgs,
-                        params.max_tokens,
-                        params.mode == cmp::Mode::Step,
-                        params.temperature_milli,
-                    )
-                }
-                _ => match self.native.infer(&req) {
-                    Ok(x) => Ok(x.text),
-                    Err(_) => Err("niciun model nativ".to_string()),
-                },
-            };
-            let ms = ((djenner_rt::clock_ns() - start) / 1_000_000) as u32;
-            match r {
-                Ok(text) => {
-                    let info = &infos[i];
-                    djenner_rt::logf!(
-                        "ai: INFER de la procesul {sender}: {} pe nodul {} ({}{}), {ms} ms",
-                        info.provider,
-                        info.node,
-                        info.kind.name(),
-                        if fallback {
-                            ", cădere pe CPU: backend-ul preferat lipsește"
-                        } else {
-                            ""
-                        }
-                    );
-                    let n = AIResponse {
-                        outcome: cmp::Outcome::Ok,
-                        backend: info.kind,
-                        fallback,
-                        elapsed_ms: ms,
-                        provider: &info.provider,
-                        node: &info.node,
-                        text: &text,
-                    }
-                    .encode(&mut out)
-                    .map_err(|_| "răspuns prea mare".to_string())?;
-                    out.truncate(n);
-                    return Ok(out);
-                }
-                Err(e) => last = format!("{}: {e}", infos[i].provider),
-            }
-        }
-        let n = AIResponse {
-            outcome: cmp::Outcome::Failed,
-            backend: BackendKind::Cpu,
-            fallback: false,
-            elapsed_ms: 0,
-            provider: "-",
-            node: "-",
-            text: &format!("toate backend-urile au eșuat: {last}"),
-        }
-        .encode(&mut out)
-        .unwrap_or(0);
-        out.truncate(n);
-        Ok(out)
-    }
-
-    fn handle(&mut self, lbl: u32, sender: u32, p: &[u8], reply: Handle) {
-        match lbl {
-            label::PING => answer(reply, lbl, true, b"pong"),
-            label::STATUS | ai::STATUS => {
-                let t = self.status_text();
-                answer(reply, lbl, true, t.as_bytes());
-            }
-            ai::SYSTEM => {
-                if p.len() < 4 {
-                    return answer(reply, lbl, false, "cerere invalidă".as_bytes());
-                }
-                let Ok(text) = core::str::from_utf8(&p[4..]) else {
-                    return answer(reply, lbl, false, "textul nu este UTF-8 valid".as_bytes());
-                };
-                match self.conv_for(sender, u32_at(p, 0)) {
-                    Ok(conv) => {
-                        if let Some(c) = self.convs.get_mut(&(sender, conv)) {
-                            c.system = text.to_string();
-                        }
-                        answer(reply, lbl, true, &conv.to_le_bytes());
-                    }
-                    Err(why) => answer(reply, lbl, false, why.as_bytes()),
-                }
-            }
-            ai::CHAT => {
-                if p.len() < 8 {
-                    return answer(reply, lbl, false, "cerere invalidă".as_bytes());
-                }
-                let Ok(text) = core::str::from_utf8(&p[7..]) else {
-                    return answer(reply, lbl, false, "textul nu este UTF-8 valid".as_bytes());
-                };
-                if text.trim().is_empty() {
-                    return answer(reply, lbl, false, "mesajul este gol".as_bytes());
-                }
-                let conv = match self.conv_for(sender, u32_at(p, 0)) {
-                    Ok(c) => c,
-                    Err(why) => return answer(reply, lbl, false, why.as_bytes()),
-                };
-                let max_tokens = u16::from_le_bytes([p[4], p[5]]);
-                match self.chat(sender, conv, max_tokens, p[6], text) {
-                    Ok(t) => {
-                        let mut out = Vec::from(conv.to_le_bytes());
-                        out.extend_from_slice(t.as_bytes());
-                        answer(reply, lbl, true, &out);
-                    }
-                    Err(e) => answer(reply, lbl, false, e.as_bytes()),
-                }
-            }
-            ai::CLOSE => {
-                if p.len() < 4 {
-                    return answer(reply, lbl, false, "cerere invalidă".as_bytes());
-                }
-                match self.convs.remove(&(sender, u32_at(p, 0))) {
-                    Some(_) => answer(reply, lbl, true, &[]),
-                    None => answer(
-                        reply,
-                        lbl,
-                        false,
-                        "conversația nu există sau aparține altui proces".as_bytes(),
-                    ),
-                }
-            }
-            cmp::BACKENDS => {
-                let b = self.backends();
-                answer(reply, lbl, true, &b);
-            }
-            cmp::INFER => match self.infer(sender, p) {
-                Ok(b) => answer(reply, lbl, true, &b),
-                Err(e) => answer(reply, lbl, false, e.as_bytes()),
-            },
-            _ => answer(reply, lbl, false, "cerere necunoscută".as_bytes()),
-        }
     }
 
     /// `CONFIG` de la kernel (expeditor 0): adresa modelului.
@@ -697,12 +417,80 @@ fn dechunk(mut b: &[u8]) -> Result<Vec<u8>, String> {
     }
 }
 
+impl Ai {
+    fn handle(&mut self, lbl: u32, sender: u32, p: &[u8], reply: Handle) {
+        match lbl {
+            label::PING => answer(reply, lbl, true, b"pong"),
+            label::STATUS | ai::STATUS => {
+                // Interogarea sincronă a serverului (scurtă): în acest timp gateway-ul nu
+                // avansează alte cereri (limitare documentată, ADR-0016).
+                let t = self.status_text();
+                answer(reply, lbl, true, t.as_bytes());
+            }
+            ai::SYSTEM => {
+                if p.len() < 4 {
+                    return answer(reply, lbl, false, "cerere invalidă".as_bytes());
+                }
+                let Ok(text) = core::str::from_utf8(&p[4..]) else {
+                    return answer(reply, lbl, false, "textul nu este UTF-8 valid".as_bytes());
+                };
+                match self.conv_for(sender, u32_at(p, 0)) {
+                    Ok(conv) => {
+                        if let Some(c) = self.convs.get_mut(&(sender, conv)) {
+                            c.system = text.to_string();
+                        }
+                        answer(reply, lbl, true, &conv.to_le_bytes());
+                    }
+                    Err(why) => answer(reply, lbl, false, why.as_bytes()),
+                }
+            }
+            ai::CHAT => self.start_chat(sender, p, reply),
+            ai::CLOSE => {
+                if p.len() < 4 {
+                    return answer(reply, lbl, false, "cerere invalidă".as_bytes());
+                }
+                match self.convs.remove(&(sender, u32_at(p, 0))) {
+                    Some(_) => answer(reply, lbl, true, &[]),
+                    None => answer(
+                        reply,
+                        lbl,
+                        false,
+                        "conversația nu există sau aparține altui proces".as_bytes(),
+                    ),
+                }
+            }
+            cmp::BACKENDS => {
+                let b = self.backends();
+                answer(reply, lbl, true, &b);
+            }
+            cmp::INFER => self.start_infer(sender, p, reply),
+            cmp::INFER_START => self.start_stream(sender, p, reply),
+            cmp::INFER_POLL => self.poll_stream(sender, p, reply),
+            cmp::USAGE => {
+                let t = self.usage_text();
+                answer(reply, lbl, true, t.as_bytes());
+            }
+            cmp::SET_TIMEOUT => answer(
+                reply,
+                lbl,
+                false,
+                "doar kernelul schimbă termenul cererilor".as_bytes(),
+            ),
+            _ => answer(reply, lbl, false, "cerere necunoscută".as_bytes()),
+        }
+    }
+}
+
 fn main() -> i64 {
     if djenner_rt::heap::init(4 << 20).is_err() {
         djenner_rt::log("ai: memorie insuficientă");
         return 1;
     }
-    djenner_rt::log("serviciul ai a pornit (proces în inelul 3); modelul: llm:8080");
+    djenner_rt::logf!(
+        "serviciul ai a pornit (proces în inelul 3); modelul: llm:8080; gateway: {} cereri simultane, {} pe proces",
+        gateway::MAX_JOBS,
+        gateway::MAX_PER_OWNER
+    );
     let mut s = Ai {
         net: None,
         host: "llm".to_string(),
@@ -719,6 +507,7 @@ fn main() -> i64 {
         },
         native_mops: 0,
         http_ok: true,
+        gw: gateway::State::default(),
     };
     // Backend-ul CPU nativ: autotestul nucleelor și performanța lor, măsurate aici, în
     // inelul 3 al DJENNER (fără SSE).
@@ -738,17 +527,41 @@ fn main() -> i64 {
     );
     let mut buf = [0u8; MESSAGE_MAX];
     loop {
-        let Ok(m) = djenner_rt::recv(LISTEN, &mut buf) else {
-            djenner_rt::log("ai: canalul de ascultare s-a închis; serviciul se oprește");
-            return 2;
+        s.pump();
+        // Cu cereri în curs: așteptare scurtă, apoi gateway-ul avansează din nou.
+        let r = if s.busy() {
+            djenner_rt::recv_timeout(LISTEN, &mut buf, 5_000_000)
+        } else {
+            djenner_rt::recv(LISTEN, &mut buf).map(Some)
+        };
+        let m = match r {
+            Ok(Some(m)) => m,
+            Ok(None) => continue,
+            Err(_) => {
+                djenner_rt::log("ai: canalul de ascultare s-a închis; serviciul se oprește");
+                return 2;
+            }
         };
         let n = m.header.cap_count as usize;
         if m.header.sender == 0 && m.header.label == ai::CONFIG {
             let p = m.payload(&buf).to_vec();
             s.configure(&p);
+            s.configured_changed();
             continue;
         }
         let call = m.header.flags.contains(MessageFlags::CALL) && n > 0;
+        if m.header.sender == 0 && m.header.label == cmp::SET_TIMEOUT {
+            let p = m.payload(&buf).to_vec();
+            s.set_timeout(&p);
+            djenner_rt::logf!(
+                "ai: termenul implicit al cererilor este acum {} ms",
+                if p.len() >= 4 { u32_at(&p, 0) } else { 0 }
+            );
+            if call {
+                answer(m.caps[n - 1], cmp::SET_TIMEOUT, true, &[]);
+            }
+            continue;
+        }
         for &c in &m.caps[..n.saturating_sub(usize::from(call))] {
             let _ = djenner_rt::handle_close(c);
         }

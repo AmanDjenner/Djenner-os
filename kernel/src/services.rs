@@ -88,7 +88,15 @@ pub fn start() -> Result<(), ErrorCode> {
     // Serviciul de rețea pornește doar dacă există o placă virtio-net (ADR-0010).
     if let Some(nic) = crate::pci::virtio_net() {
         let dev = Cap::new(ObjectKind::Device, u64::from(nic.address), Rights::MANAGE);
-        register("retea", "retea", Domain::LocalNetwork, alloc::vec![dev])?;
+        // Handle 3: jurnalul de securitate (doar adăugare), pentru refuzurile pazei
+        // punctelor de inferență (ADR-0016 §2).
+        let audit = Cap::new(ObjectKind::AuditLog, 0, Rights::APPEND);
+        register(
+            "retea",
+            "retea",
+            Domain::LocalNetwork,
+            alloc::vec![dev, audit],
+        )?;
         let client = REGISTRY
             .lock()
             .iter()

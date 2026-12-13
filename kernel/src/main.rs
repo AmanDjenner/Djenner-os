@@ -20,6 +20,7 @@ mod consoletests;
 mod contain;
 mod control;
 mod gdt;
+mod gwtests;
 mod interrupts;
 mod ipc;
 mod keyboard;
@@ -180,6 +181,7 @@ pub extern "sysv64" fn kernel_entry(info: *const BootInfo) -> ! {
             sectests::TESTS,
             regtests::TESTS,
             restests::TESTS,
+            gwtests::TESTS,
         ],
     );
     finish(ok)

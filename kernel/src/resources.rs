@@ -71,10 +71,80 @@ fn configure() {
     p.extend_from_slice(&storage_mib().to_le_bytes());
     p.extend_from_slice(&1u16.to_le_bytes());
     let _ = ipc::post(c, res::CONFIG, &p);
-    // Nodul de inferență configurat al serviciului `ai` (llm:8080, CPU). Starea lui reală se
-    // află doar din cereri; până atunci e „neverificat”.
+    // Nodul de inferență al gateway-ului: punctul configurat în `ai` (`ai model`, implicit
+    // llm:8080, CPU; serverul are 4 sloturi). Starea lui reală se află doar din cereri.
     if services::pid_of("ai").is_some() {
-        let _ = add_node(res::role::INFERENCE, 1, 4, 8080, "llm", "llm");
+        let _ = add_node(res::role::INFERENCE, 1, 4, 0, "", "model-ai");
+    }
+    push_guard();
+}
+
+/// Adresa modelului configurată în `ai` (`ai model`); implicit `llm:8080`.
+static AI_ENDPOINT: SpinLock<Option<(String, u16)>> = SpinLock::new(None);
+
+/// Punctele de inferență fixe ale laboratorului: serverul `llm` și redirecționarea lui
+/// (guestfwd, 10.0.2.100:8080).
+const LAB_ENDPOINTS: [(&str, u16); 2] = [("llm", 8080), ("10.0.2.100", 8080)];
+
+/// `ai model <gazdă> <port>`: noua adresă a modelului, apoi paza actualizată.
+pub fn set_ai_endpoint(host: &str, port: u16) -> Result<(), ErrorCode> {
+    let mut p = Vec::from(port.to_le_bytes());
+    p.extend_from_slice(host.as_bytes());
+    services::post("ai", djenner_abi::ai::CONFIG, &p)?;
+    *AI_ENDPOINT.lock() = Some((String::from(host), port));
+    push_guard();
+    Ok(())
+}
+
+/// Trimite serviciului `retea` paza punctelor de inferență (ADR-0016 §2): doar gateway-ul
+/// (`ai`) se conectează la ele. Punctele: adresa configurată în `ai`, cele ale laboratorului
+/// și nodurile de inferență din `resurse`. Fără gateway nu există pază (nimic de protejat).
+pub fn push_guard() {
+    let Some(gw) = services::pid_of("ai") else {
+        return;
+    };
+    let mut list: Vec<(String, u16)> = Vec::new();
+    let mut add = |h: &str, port: u16| {
+        if !h.is_empty() && port != 0 && !list.iter().any(|(x, p)| x == h && *p == port) {
+            list.push((String::from(h), port));
+        }
+    };
+    let cfg = AI_ENDPOINT.lock().clone();
+    if let Some((h, port)) = &cfg {
+        add(h, *port);
+    }
+    for (h, port) in LAB_ENDPOINTS {
+        add(h, port);
+    }
+    if let Ok(Ok(b)) = call_raw(res::ENDPOINTS, &[]) {
+        let n = usize::from(b.first().copied().unwrap_or(0));
+        let mut at = 1;
+        for _ in 0..n {
+            let (Some(lo), Some(hi), Some(&hl)) = (b.get(at), b.get(at + 1), b.get(at + 2)) else {
+                break;
+            };
+            let Some(h) = b.get(at + 3..at + 3 + usize::from(hl)) else {
+                break;
+            };
+            add(&String::from_utf8_lossy(h), u16::from_le_bytes([*lo, *hi]));
+            at += 3 + usize::from(hl);
+        }
+    }
+    let mut p = Vec::from((gw as u32).to_le_bytes());
+    let list: Vec<_> = list.into_iter().take(32).collect();
+    p.push(list.len() as u8);
+    for (h, port) in &list {
+        p.extend_from_slice(&port.to_le_bytes());
+        p.push(h.len() as u8);
+        p.extend_from_slice(h.as_bytes());
+    }
+    if services::post("retea", djenner_abi::net::GUARD, &p).is_ok() {
+        klog!(
+            Info,
+            Services,
+            "paza punctelor de inferență: {} puncte, doar gateway-ul AI (procesul {gw}) se conectează",
+            list.len()
+        );
     }
 }
 
@@ -100,6 +170,7 @@ pub fn add_node(
     p.push(name.len() as u8);
     p.extend_from_slice(name.as_bytes());
     let b = call(res::NODE_ADD, &p)?;
+    push_guard();
     Ok(u16::from_le_bytes([
         b.first().copied().unwrap_or(0),
         b.get(1).copied().unwrap_or(0),
@@ -108,7 +179,9 @@ pub fn add_node(
 
 /// Elimină nodul `id`.
 pub fn remove_node(id: u16) -> Result<(), String> {
-    call(res::NODE_REMOVE, &id.to_le_bytes()).map(|_| ())
+    call(res::NODE_REMOVE, &id.to_le_bytes())?;
+    push_guard();
+    Ok(())
 }
 
 /// Tabelul nodurilor (text).

@@ -117,7 +117,7 @@ impl Svc {
             {
                 Err(self.refuse(sender, lbl, "rezervat kernelului"))
             }
-            res::ACQUIRE | res::DONE | res::NODE_DOWN if !gateway => {
+            res::ACQUIRE | res::DONE | res::NODE_DOWN | res::NODE_UP if !gateway => {
                 Err(self.refuse(sender, lbl, "doar gateway-ul AI cere tichete de inferență"))
             }
             res::CONFIG => {
@@ -174,7 +174,19 @@ impl Svc {
                 let pool = self.pool()?;
                 let g = pool
                     .acquire(prefer, p[1] == 1, &excluded, now)
-                    .map_err(|e| e.ro())?;
+                    .map_err(|e| {
+                        use djenner_rt::abi::resource::acquire_error as ae;
+                        let code = match e {
+                            ResError::RequiredUnavailable(_) => ae::REQUIRED_UNAVAILABLE,
+                            ResError::NoInference { busy: true } => ae::BUSY,
+                            ResError::NoInference { busy: false } => ae::NONE,
+                            _ => ae::OTHER,
+                        };
+                        let mut s = String::new();
+                        s.push(char::from(code));
+                        s.push_str(&e.ro());
+                        s
+                    })?;
                 let node = pool
                     .nodes()
                     .iter()
@@ -219,6 +231,14 @@ impl Svc {
                 );
                 Ok(Vec::new())
             }
+            res::NODE_UP => {
+                if p.len() < 2 {
+                    return Err("cerere trunchiată".into());
+                }
+                let id = u16_at(p, 0);
+                self.pool()?.node_up(id).map_err(|e| e.ro())?;
+                Ok(Vec::new())
+            }
             res::NODE_ADD => {
                 // roluri:u8 backend:u8 sloturi:u16 port:u16 n gazdă n nume
                 if p.len() < 8 {
@@ -233,6 +253,8 @@ impl Svc {
                     core::str::from_utf8(host).map_err(|_| "gazdă invalidă")?,
                     core::str::from_utf8(name).map_err(|_| "nume invalid")?,
                 );
+                // Gazdă goală și portul 0: punctul configurat al gateway-ului (`ai model`).
+                let configured = host.is_empty() && port == 0;
                 if roles != role::INFERENCE {
                     return Err("în v0.5 se pot adăuga doar noduri de inferență (agenții și controlul rămân pe nodul local până la identitatea nodurilor, v0.6)".into());
                 }
@@ -242,7 +264,7 @@ impl Svc {
                     3 => BackendKind::Npu,
                     _ => return Err("backend invalid".into()),
                 };
-                if port == 0 || host.is_empty() || name.is_empty() || slots == 0 {
+                if !configured && (port == 0 || host.is_empty()) || name.is_empty() || slots == 0 {
                     return Err("nod incomplet (gazdă, port, nume, sloturi)".into());
                 }
                 let id = self
@@ -250,7 +272,12 @@ impl Svc {
                     .add(ResNode::inference(name, host, port, kind, slots))
                     .map_err(|e: ResError| e.ro())?;
                 djenner_rt::log(&format!(
-                    "resurse: nod de inferență {id} „{name}” adăugat ({host}:{port}, {}, {slots} sloturi) — identitate NEVERIFICATĂ",
+                    "resurse: nod de inferență {id} „{name}” adăugat ({}, {}, {slots} sloturi) — identitate NEVERIFICATĂ",
+                    if configured {
+                        String::from("punctul configurat în ai")
+                    } else {
+                        format!("{host}:{port}")
+                    },
                     backend_ro(Some(kind))
                 ));
                 Ok(id.to_le_bytes().to_vec())
@@ -268,7 +295,7 @@ impl Svc {
                 let eps: Vec<(u16, String)> = pool
                     .nodes()
                     .iter()
-                    .filter(|n| n.roles & role::INFERENCE != 0)
+                    .filter(|n| n.roles & role::INFERENCE != 0 && n.port != 0)
                     .map(|n| (n.port, n.host.clone()))
                     .collect();
                 let mut out = alloc::vec![eps.len().min(32) as u8];
@@ -324,6 +351,8 @@ impl Svc {
                         n.tokens,
                         if n.port != 0 {
                             format!(" | {}:{}", n.host, n.port)
+                        } else if n.roles & role::INFERENCE != 0 {
+                            String::from(" | punctul configurat în ai (comanda „ai model”)")
                         } else {
                             String::new()
                         },

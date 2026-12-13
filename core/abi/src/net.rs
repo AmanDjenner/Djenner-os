@@ -28,6 +28,10 @@ pub const TCP_CLOSE: u32 = SERVICE_BASE + 0x16;
 pub const UDP_QUERY: u32 = SERVICE_BASE + 0x17;
 /// Lista conexiunilor deschise (text, câte una pe linie).
 pub const CONNECTIONS: u32 = SERVICE_BASE + 0x18;
+/// Doar kernelul (ADR-0016 §2): punctele de inferență păzite — `pid_gateway:u32 n:u8` +
+/// (`port:u16 n:u8 gazdă`) × n. Doar gateway-ul se poate conecta la ele; încercările
+/// celorlalte procese sunt refuzate și raportate.
+pub const GUARD: u32 = SERVICE_BASE + 0x19;
 
 /// Primul octet al răspunsului `TCP_RECV`: date (posibil zero octeți la expirare).
 pub const TCP_DATA: u8 = 0;
@@ -170,6 +174,7 @@ mod tests {
             TCP_CLOSE,
             UDP_QUERY,
             CONNECTIONS,
+            GUARD,
         ];
         for (i, a) in labels.iter().enumerate() {
             assert!(labels[i + 1..].iter().all(|b| a != b));

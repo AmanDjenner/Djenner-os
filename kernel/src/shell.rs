@@ -151,6 +151,14 @@ const COMMANDS: &[(&str, &str)] = &[
     ("ai", "starea serviciului AI și a modelului"),
     ("ai model <gazdă> <port>", "adresa serverului de model"),
     (
+        "gateway",
+        "gateway-ul AI: cereri în curs, consumul pe proces",
+    ),
+    (
+        "gateway termen <secunde>",
+        "termenul implicit al cererilor AI",
+    ),
+    (
         "noduri",
         "nodurile de calcul, plasarea, rezervările și încărcarea",
     ),
@@ -472,6 +480,10 @@ pub fn execute(line: &str) -> bool {
             report(admin::ai_model(arg.trim_start_matches("model")))
         }
         "ai" => report(admin::ai_status()),
+        "gateway" if arg.starts_with("termen") => {
+            report(admin::gateway_timeout(arg.trim_start_matches("termen")))
+        }
+        "gateway" => report(admin::gateway_usage()),
         "noduri" if arg.starts_with("adauga") => {
             report(admin::node_add(arg.trim_start_matches("adauga")))
         }

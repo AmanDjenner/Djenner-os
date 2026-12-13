@@ -400,6 +400,18 @@ pub fn call(
     MessageHeader::decode(reply)
 }
 
+/// RPC asincron: trimite cererea și întoarce imediat handle-ul pe care va sosi răspunsul
+/// (citit cu [`try_recv`] / [`recv_timeout`], apoi închis cu [`handle_close`]).
+pub fn call_start(h: Handle, label: u32, payload: &[u8]) -> SysResult<Handle> {
+    let mut buf = [0u8; MESSAGE_MAX];
+    let n = encode(label, MessageFlags::NONE, payload, &mut buf)?;
+    let r = sys(
+        Syscall::ChannelCallStart,
+        [u64::from(h), buf.as_ptr() as u64, n as u64, 0, 0, 0],
+    )?;
+    Handle::try_from(r).map_err(|_| ErrorCode::InvalidHandle)
+}
+
 /// Creează un proces din programul `name` al imaginii de boot.
 pub fn process_create(
     factory: Handle,

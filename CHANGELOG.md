@@ -47,6 +47,26 @@ Doar ce a fost verificat apare ca „gata”. Detaliile testelor: docs/TESTING.m
   motivul exact, în jurnalul de securitate), eliberarea la încheiere; fără `resurse`, doar
   cotele mandatului (avertizare). Consolă: `noduri adauga`, `noduri elimina`; `noduri`
   arată și rezervările și încărcarea.
+### Etapa D: gateway-ul AI (ADR-0016 §2)
+* Serviciul `ai` devine gateway: cererile (`CHAT`, `INFER`, flux) sunt mașini de stări
+  asincrone (tichet de la `resurse` → DNS → conexiune → trimitere → primire); un singur server
+  de model servește mai mulți agenți simultan (16 cereri, 2 pe proces). Termen pe cerere
+  (implicit 120 s; `gateway termen <s>`), o singură reîncercare pe alt nod doar dacă nu s-a
+  primit nimic, nodul care nu răspunde raportat (`NODE_DOWN`) și readus după `ai model`.
+* Flux SSE (`INFER_START` / `INFER_POLL`): textul citit pe bucăți, doar de procesul care l-a
+  pornit. Evidența pe proces (cereri, erori, tokeni, timp) în `gateway` și în registru.
+* Paza punctelor de inferență (`net::GUARD`): `retea` refuză conexiunile directe ale altor
+  procese la model (`llm:8080`, `10.0.2.100:8080`, nodurile din `resurse`) și le raportează
+  (`NetBlocked`). Agenții nu pot ocoli gateway-ul.
+* Syscall nou `ChannelCallStart` (0x15): RPC asincron; canalul de răspuns îl creează tot
+  kernelul (indicatorul `CALL` rămâne rezervat kernelului), apelantul primește capătul `RECV`.
+* `retea`: gateway-ul are până la 16 conexiuni (ceilalți 8); un nod e raportat căzut doar
+  pentru erori ale nodului, nu pentru limite locale.
+* `resurse`: punctul configurat în `ai` e un nod („model-ai”), `NODE_UP`, refuzuri `ACQUIRE`
+  cu cod. Programe de test `gw_infer`, `gw_bypass`; testele GW-01..05.
+* Verificat: QEMU 87/87 (de două ori la rând), check.sh, IMG-01 (cd, disc-brut), PER-01.
+* Limitări: paza acoperă doar punctele cunoscute de kernel; legătura gateway → nod nu e
+  autentificată (v0.6); `STATUS`/`BACKENDS` rămân sincrone.
 
 ## v0.4.0 — 2026-12-13 (verificat în QEMU: 69 de teste T3, PER-01, IMG-01)
 ### Etapa A: stocare persistentă (ADR-0013, ADR-0014)

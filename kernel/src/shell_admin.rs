@@ -1245,6 +1245,39 @@ pub fn node_remove(arg: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// `gateway`: cererile în curs și consumul pe proces (ADR-0016 §2).
+pub fn gateway_usage() -> Result<(), String> {
+    let (_, text) = services::call("ai", djenner_abi::compute::USAGE, &[])
+        .map_err(|_| "serviciul ai nu rulează (nicio placă de rețea)".to_string())?;
+    for l in text.lines() {
+        say!(
+            console::WHITE,
+            "  {l}
+"
+        );
+    }
+    Ok(())
+}
+
+/// `gateway termen <secunde>`: termenul implicit al cererilor AI (0 = implicit, 120 s).
+pub fn gateway_timeout(arg: &str) -> Result<(), String> {
+    let usage = "folosire: gateway termen <secunde> (1–600; 0 = implicit, 120 s)";
+    let s: u32 = arg.trim().parse().map_err(|_| usage.to_string())?;
+    if s > 600 {
+        return Err(usage.to_string());
+    }
+    let ms = if s == 0 { 0 } else { s * 1000 };
+    services::post("ai", djenner_abi::compute::SET_TIMEOUT, &ms.to_le_bytes())
+        .map_err(|e| format!("configurarea a eșuat: {}", e.description_ro()))?;
+    say!(
+        console::GREEN,
+        "  termenul cererilor AI: {} s
+",
+        if s == 0 { 120 } else { s }
+    );
+    Ok(())
+}
+
 /// `ai model <gazdă> <port>`: adresa serverului de model (doar din consolă).
 pub fn ai_model(arg: &str) -> Result<(), String> {
     let usage = "folosire: ai model <gazdă> <port> (ex. ai model llm 8080)";
@@ -1256,9 +1289,7 @@ pub fn ai_model(arg: &str) -> Result<(), String> {
     if port == 0 || host.len() > 64 {
         return Err(usage.to_string());
     }
-    let mut p = Vec::from(port.to_le_bytes());
-    p.extend_from_slice(host.as_bytes());
-    services::post("ai", djenner_abi::ai::CONFIG, &p)
+    crate::resources::set_ai_endpoint(host, port)
         .map_err(|e| format!("configurarea a eșuat: {}", e.description_ro()))?;
     say!(
         console::GREEN,

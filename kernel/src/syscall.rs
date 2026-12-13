@@ -200,6 +200,7 @@ fn security_event(pid: TaskId, number: u64, result: &Result<u64, ErrorCode>) {
             Syscall::ChannelSend
                 | Syscall::ChannelRecv
                 | Syscall::ChannelCall
+                | Syscall::ChannelCallStart
                 | Syscall::HandleClose
                 | Syscall::HandleRestrict
                 | Syscall::HandleInspect
@@ -465,6 +466,15 @@ fn handle(pid: TaskId, call: Syscall, a: [u64; 6]) -> Result<u64, ErrorCode> {
             let total = HEADER_SIZE + reply.payload_len as usize;
             memory::copy_to_user(pml4, a[3], &buf[..total])?;
             Ok(total as u64)
+        }
+        Syscall::ChannelCallStart => {
+            let h = handle_arg(a[0])?;
+            let (msg, len) = read_user::<MESSAGE_MAX>(pml4, a[1], a[2])?;
+            let header = MessageHeader::decode(&msg[..len])?;
+            if HEADER_SIZE + header.payload_len as usize != len {
+                return Err(ErrorCode::InvalidArgument);
+            }
+            ipc::call_start(h, header.label, &msg[HEADER_SIZE..len]).map(|r| u64::from(r.raw()))
         }
         Syscall::ProcessCreate => {
             cap::check(handle_arg(a[0])?, ObjectKind::Task, Rights::MANAGE).and_then(|c| {

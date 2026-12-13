@@ -29,6 +29,20 @@ pub const NODES: u32 = SERVICE_BASE + 0x77;
 pub const CONFIG: u32 = SERVICE_BASE + 0x78;
 /// Lista punctelor de inferență (pentru `retea`, prin kernel): `n:u8` + (`port:u16 n:u8 gazdă`) × n.
 pub const ENDPOINTS: u32 = SERVICE_BASE + 0x79;
+/// Doar gateway-ul: `nod:u16` — nodul răspunde din nou (ex. după `ai model`).
+pub const NODE_UP: u32 = SERVICE_BASE + 0x7A;
+
+/// Primul octet al unui refuz `ACQUIRE` (urmat de explicația în română).
+pub mod acquire_error {
+    /// Backend-ul obligatoriu nu există pe niciun nod.
+    pub const REQUIRED_UNAVAILABLE: u8 = 1;
+    /// Toate nodurile potrivite sunt ocupate (se poate reîncerca).
+    pub const BUSY: u8 = 2;
+    /// Niciun nod de inferență utilizabil (căzute sau excluse).
+    pub const NONE: u8 = 3;
+    /// Alt motiv (neconfigurat, cerere invalidă).
+    pub const OTHER: u8 = 4;
+}
 
 /// Rolurile unui nod (mască de biți; HYBRID_AI_CLOUD.md).
 pub mod role {
@@ -178,6 +192,7 @@ mod tests {
             NODES,
             CONFIG,
             ENDPOINTS,
+            NODE_UP,
         ];
         for (i, a) in labels.iter().enumerate() {
             assert!(labels[i + 1..].iter().all(|x| x != a));

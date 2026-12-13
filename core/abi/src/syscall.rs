@@ -37,6 +37,11 @@ pub enum Syscall {
     ChannelRecv = 0x12,
     /// Trimite și așteaptă răspunsul (RPC sincron).
     ChannelCall = 0x13,
+    /// RPC asincron (v0.5, ADR-0016 §2): ca `ChannelCall`, dar nu așteaptă.
+    /// `(handle, msg_ptr, msg_len)`; kernelul creează canalul de răspuns de unică folosință
+    /// (capătul serverului, doar `SEND`, pleacă ultimul în mesaj, cu `CALL`). Retur în `rdx`:
+    /// handle cu `RECV` pe care sosește răspunsul (de citit cu `ChannelRecv`).
+    ChannelCallStart = 0x15,
 
     /// Închide un handle.
     HandleClose = 0x20,
@@ -105,7 +110,7 @@ pub enum Syscall {
 
 impl Syscall {
     /// Toate syscall-urile definite.
-    pub const ALL: [Syscall; 30] = [
+    pub const ALL: [Syscall; 31] = [
         Self::Log,
         Self::Yield,
         Self::Exit,
@@ -115,6 +120,7 @@ impl Syscall {
         Self::ChannelSend,
         Self::ChannelRecv,
         Self::ChannelCall,
+        Self::ChannelCallStart,
         Self::HandleClose,
         Self::HandleRestrict,
         Self::HandleInspect,
@@ -156,6 +162,7 @@ impl Syscall {
             0x11 => Self::ChannelSend,
             0x12 => Self::ChannelRecv,
             0x13 => Self::ChannelCall,
+            0x15 => Self::ChannelCallStart,
             0x20 => Self::HandleClose,
             0x21 => Self::HandleRestrict,
             0x22 => Self::HandleInspect,

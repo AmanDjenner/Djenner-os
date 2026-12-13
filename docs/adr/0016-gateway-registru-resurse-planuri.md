@@ -29,7 +29,7 @@ protejate „audit” și „politici”, ADR-0007).
 Numele `ai` rămâne (compatibilitate ADR-0011/0015: `CHAT`, `SYSTEM`, `CLOSE`, `INFER`, `BACKENDS`).
 * **Concurență**: cererile nu mai blochează serviciul; fiecare cerere e o mașină de stări
   (conectare → trimitere → primire), avansată într-o buclă de evenimente; răspunsul se dă pe
-  capătul de răspuns păstrat. Limită: 8 cereri în lucru, 2 per proces.
+  capătul de răspuns păstrat. Limită: 16 cereri în lucru, 2 per proces.
 * **Rutare**: pentru fiecare cerere gateway-ul cere `resurse` un nod de inferență
   (`ACQUIRE`, după backend și încărcare) și îl eliberează la final (`RELEASE`). Fără `resurse`,
   folosește nodul implicit (`llm`).
@@ -46,6 +46,25 @@ Numele `ai` rămâne (compatibilitate ADR-0011/0015: `CHAT`, `SYSTEM`, `CLOSE`, 
   conecteze acolo și raportează tentativa în jurnalul de securitate.
 * **Independență de motor**: furnizorul `openai-compat-http` acoperă llama.cpp și vLLM (același
   API); câmpul `engine` al nodului e informativ. Doar llama.cpp e testat.
+
+**Implementare (v0.5/D)** — ce s-a construit efectiv și limitele cunoscute:
+* `user/programs/src/bin/ai/gateway.rs`: fiecare pas de rețea e un apel asincron către `retea`
+  (canal de răspuns propriu, `try_recv`); bucla principală așteaptă cel mult 5 ms cât timp
+  există cereri în curs. Toate sloturile ocupate → cererea așteaptă un slot până la termen.
+* Punctul configurat cu `ai model` e în `resurse` un nod cu gazdă goală („model-ai”); după o
+  reconfigurare gateway-ul trimite `NODE_UP` (nodul revine imediat în rutare).
+* Refuzurile `ACQUIRE` au un cod (`resource::acquire_error`): GPU obligatoriu inexistent →
+  refuz; ocupat → așteptare; niciun nod → eroare.
+* `SET_TIMEOUT` (doar kernelul; consola: `gateway termen <s>`), `USAGE` (consola: `gateway`).
+  Consumul pe proces ajunge în registrul agenților (`AI_USAGE`).
+* Paza (`net::GUARD`): punctele = adresa configurată, `llm:8080`, `10.0.2.100:8080`
+  (redirecționarea laboratorului) și nodurile de inferență din `resurse`; `retea` rezolvă singur
+  numele păzite, iar până la rezolvare porturile lor sunt refuzate celorlalte procese.
+  **Limită**: paza acoperă doar punctele cunoscute de kernel; un server de model pornit de
+  altcineva la o adresă necunoscută nu e păzit. Comunicarea gateway → nod nu e autentificată
+  (v0.6, identitatea nodurilor).
+* **Limită**: `STATUS`/`BACKENDS` interoghează serverul sincron (scurt); în acest timp
+  celelalte cereri nu avansează.
 
 ### 3. Agent Registry (`registru`, inel 3, plan Control)
 * **Sursa adevărului e kernelul**: la pornirea, schimbarea stării și oprirea unui proces sub

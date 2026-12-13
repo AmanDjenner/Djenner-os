@@ -40,6 +40,7 @@ Numele din cerința v0.2 sunt adaptate la convențiile existente (ABI-ul v0.1 nu
 | `0x11` | `ChannelSend` | `ipc_send` | `h, msg_ptr, msg_len, caps_ptr, caps_len` | — | `SEND`; antet valid; ≤ 4 capabilități, fiecare cu `GRANT`, diferite de `h`; indicatorul `CALL` e rezervat kernelului |
 | `0x12` | `ChannelRecv` | `ipc_receive` | `h, buf_ptr, buf_len, caps_ptr, flags` | octeți scriși | `RECV`; destinațiile validate **înainte** de scoaterea mesajului din coadă; `flags` (v0.2.2): `recv_flags::NONBLOCK` = 1 → `WouldBlock` dacă nu există mesaj; alți biți → `InvalidArgument` (valoarea 0 păstrează comportamentul vechi) |
 | `0x13` | `ChannelCall` | — (RPC) | `h, msg_ptr, msg_len, reply_ptr, reply_len` | octeți răspuns | `SEND`; canal de răspuns de unică folosință creat de kernel |
+| `0x15` | `ChannelCallStart` | — (RPC asincron, v0.5) | `h, msg_ptr, msg_len` | handle `RECV` al răspunsului | `SEND`; ca `ChannelCall`, dar nu așteaptă: canalul de răspuns e creat tot de kernel (indicatorul `CALL` nu poate fi pus de procese) |
 | `0x20` | `HandleClose` | — | `h` | — | handle existent |
 | `0x21` | `HandleRestrict` | — | `h, rights_mask` | handle nou | drepturile pot doar scădea |
 | `0x22` | `HandleInspect` | `capability_query` | `h` | `kind << 32 \| rights` | handle existent |

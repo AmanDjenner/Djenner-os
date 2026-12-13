@@ -4,6 +4,12 @@
 //! Handle 1 = canalul de ascultare (cereri și mesajele `label::IRQ` de la kernel),
 //! handle 2 = capabilitatea `Device` a plăcii. Protocolul: `djenner_abi::net`.
 //! Fiecare socket aparține procesului care l-a deschis (PID-ul pus de kernel).
+//!
+//! Paza punctelor de inferență (ADR-0016 §2): kernelul comunică (`net::GUARD`) PID-ul
+//! gateway-ului AI și punctele de inferență; `retea` le rezolvă singur (DNS) și refuză
+//! conectarea oricărui alt proces la ele (raportat în jurnalul de securitate, handle 3 =
+//! `AuditLog` cu `APPEND`). Până la rezolvarea unui nume păzit, porturile lui sunt refuzate
+//! tuturor în afară de gateway. Agenții nu pot ocoli gateway-ul vorbind direct cu modelul.
 #![no_std]
 #![no_main]
 
@@ -32,12 +38,15 @@ djenner_rt::global_heap!();
 
 const LISTEN: Handle = 1;
 const DEVICE: Handle = 2;
+const AUDIT: Handle = 3;
 /// Lungimea antetului virtio-net (cu VIRTIO_F_VERSION_1).
 const NET_HDR: usize = 12;
 const BUF: usize = 2048;
 const QUEUE_MAX: u16 = 64;
 const MAX_SOCKETS: usize = 32;
 const MAX_PER_OWNER: usize = 8;
+/// Gateway-ul AI (`net::GUARD`): câte o conexiune pentru fiecare cerere în curs.
+const MAX_PER_GATEWAY: usize = 16;
 const PING_IDENT: u16 = 0x444A;
 
 // ---------------------------------------------------------------- acces la registre
@@ -408,7 +417,9 @@ enum Op {
         deadline: u64,
     },
     Dns {
-        reply: Handle,
+        /// `None` = interogarea pazei (fără client).
+        reply: Option<Handle>,
+        name: String,
         query: dns::QueryHandle,
         deadline: u64,
     },
@@ -447,6 +458,56 @@ struct Net {
     next_port: u16,
     next_seq: u16,
     irqs: u64,
+    guard: Guard,
+}
+
+/// Paza punctelor de inferență.
+#[derive(Default)]
+struct Guard {
+    gateway: u32,
+    /// Numele și porturile păzite (din kernel).
+    hosts: Vec<(String, u16)>,
+    /// Adresele rezolvate: (IP, port).
+    addrs: Vec<([u8; 4], u16)>,
+    last_try: u64,
+    refused: u64,
+}
+
+impl Guard {
+    fn resolved(&self, name: &str) -> bool {
+        self.hosts
+            .iter()
+            .filter(|(h, _)| h.eq_ignore_ascii_case(name))
+            .all(|(_, p)| self.addrs.iter().any(|(_, ap)| ap == p))
+    }
+
+    fn learn(&mut self, name: &str, ip: [u8; 4]) {
+        for (h, port) in &self.hosts {
+            if h.eq_ignore_ascii_case(name) && !self.addrs.contains(&(ip, *port)) {
+                self.addrs.push((ip, *port));
+            }
+        }
+    }
+
+    /// `Some(motiv)` dacă `sender` nu are voie la `dst:port`.
+    fn blocks(&self, sender: u32, dst: [u8; 4], port: u16) -> Option<&'static str> {
+        if self.hosts.is_empty() || sender == self.gateway {
+            return None;
+        }
+        if self.addrs.contains(&(dst, port)) {
+            return Some(
+                "punct de inferență păzit: doar gateway-ul AI (serviciul ai) se conectează la model",
+            );
+        }
+        // Un nume păzit încă nerezolvat: portul lui e refuzat tuturor celorlalți.
+        let unresolved = self
+            .hosts
+            .iter()
+            .any(|(h, p)| *p == port && net::parse_ipv4(h).is_none() && !self.resolved(h));
+        unresolved.then_some(
+            "punct de inferență păzit (adresa încă nerezolvată): doar gateway-ul AI se conectează",
+        )
+    }
 }
 
 fn now_ns() -> u64 {
@@ -520,6 +581,7 @@ impl Net {
             next_port: 49152,
             next_seq: 1,
             irqs: 0,
+            guard: Guard::default(),
         }
     }
 
@@ -693,7 +755,8 @@ impl Net {
                 let s = self.sockets.get_mut::<dns::Socket>(self.dns);
                 match s.start_query(cx, name, DnsQueryType::A) {
                     Ok(query) => self.ops.push(Op::Dns {
-                        reply,
+                        reply: Some(reply),
+                        name: name.into(),
                         query,
                         deadline: deadline(5000),
                     }),
@@ -704,7 +767,12 @@ impl Net {
                 if p.len() < 10 {
                     return fail(reply, lbl, "cerere de conexiune invalidă");
                 }
-                if self.socks.len() >= MAX_SOCKETS || self.owned(sender) >= MAX_PER_OWNER {
+                let limit = if sender == self.guard.gateway && self.guard.gateway != 0 {
+                    MAX_PER_GATEWAY
+                } else {
+                    MAX_PER_OWNER
+                };
+                if self.socks.len() >= MAX_SOCKETS || self.owned(sender) >= limit {
                     return fail(reply, lbl, "prea multe conexiuni deschise");
                 }
                 if !self.configured {
@@ -713,6 +781,28 @@ impl Net {
                 let (dst, port) = (ip4(p), u16_at(p, 4));
                 if port == 0 {
                     return fail(reply, lbl, "portul 0 nu este valid");
+                }
+                if let Some(why) = self.guard.blocks(sender, dst.octets(), port) {
+                    self.guard.refused += 1;
+                    djenner_rt::log_with(
+                        djenner_rt::abi::log::LogLevel::Warn,
+                        &alloc::format!(
+                            "retea: conexiune refuzată — procesul {sender} → {dst}:{port} ({why})"
+                        ),
+                    );
+                    let _ = djenner_rt::sec_append(
+                        AUDIT,
+                        djenner_rt::abi::secev::EventKind::NetBlocked,
+                        djenner_rt::abi::secev::Severity::Medium,
+                        sender,
+                        [
+                            u64::from(u32::from_be_bytes(dst.octets())),
+                            u64::from(port),
+                            0,
+                        ],
+                        "ocolirea gateway-ului AI",
+                    );
+                    return fail(reply, lbl, why);
                 }
                 let mut s = tcp::Socket::new(
                     tcp::SocketBuffer::new(vec![0; 16 * 1024]),
@@ -864,6 +954,77 @@ impl Net {
         }
     }
 
+    /// `net::GUARD` de la kernel: gateway-ul și punctele de inferență păzite.
+    fn set_guard(&mut self, p: &[u8]) {
+        if p.len() < 5 {
+            return;
+        }
+        let gw = u32_at(p, 0);
+        let n = usize::from(p[4]);
+        let mut at = 5;
+        let mut hosts = Vec::new();
+        for _ in 0..n {
+            let Some(&hl) = p.get(at + 2) else { break };
+            let Some(h) = p.get(at + 3..at + 3 + usize::from(hl)) else {
+                break;
+            };
+            let Ok(h) = core::str::from_utf8(h) else {
+                break;
+            };
+            hosts.push((String::from(h), u16_at(p, at)));
+            at += 3 + usize::from(hl);
+        }
+        self.guard.gateway = gw;
+        self.guard.addrs = hosts
+            .iter()
+            .filter_map(|(h, port)| net::parse_ipv4(h).map(|ip| (ip, *port)))
+            .collect();
+        self.guard.hosts = hosts;
+        self.guard.last_try = 0;
+        djenner_rt::logf!(
+            "retea: paza punctelor de inferență — doar procesul {gw} (gateway-ul AI) se conectează la {} puncte",
+            self.guard.hosts.len()
+        );
+    }
+
+    /// Rezolvă numele păzite încă nerezolvate (la cel mult 3 s).
+    fn guard_tick(&mut self) {
+        let now = now_ns();
+        if !self.configured || now.saturating_sub(self.guard.last_try) < 3_000_000_000 {
+            return;
+        }
+        let todo: Vec<String> = self
+            .guard
+            .hosts
+            .iter()
+            .filter(|(h, _)| net::parse_ipv4(h).is_none() && !self.guard.resolved(h))
+            .map(|(h, _)| h.clone())
+            .collect();
+        if todo.is_empty() {
+            return;
+        }
+        self.guard.last_try = now;
+        for name in todo {
+            let pending = self
+                .ops
+                .iter()
+                .any(|o| matches!(o, Op::Dns { reply: None, name: n, .. } if *n == name));
+            if pending {
+                continue;
+            }
+            let cx = self.iface.context();
+            let s = self.sockets.get_mut::<dns::Socket>(self.dns);
+            if let Ok(query) = s.start_query(cx, &name, DnsQueryType::A) {
+                self.ops.push(Op::Dns {
+                    reply: None,
+                    name,
+                    query,
+                    deadline: deadline(5000),
+                });
+            }
+        }
+    }
+
     /// Avansează o operație; `Some` dacă încă așteaptă.
     fn step(&mut self, op: Op, now: u64, pings: &[u16]) -> Option<Op> {
         match op {
@@ -886,31 +1047,44 @@ impl Net {
             }
             Op::Dns {
                 reply,
+                name,
                 query,
                 deadline,
             } => {
                 let s = self.sockets.get_mut::<dns::Socket>(self.dns);
-                match s.get_query_result(query) {
-                    Ok(addrs) => {
-                        match addrs.first().map(|a| match a {
-                            IpAddress::Ipv4(v) => *v,
-                        }) {
-                            Some(v) => answer(reply, net::DNS, true, &v.octets()),
-                            None => fail(reply, net::DNS, "domeniul nu are adresă IPv4"),
-                        }
-                        None
-                    }
-                    Err(dns::GetQueryResultError::Pending) if now < deadline => Some(op),
+                let r = s.get_query_result(query);
+                if matches!(r, Err(dns::GetQueryResultError::Pending)) && now < deadline {
+                    return Some(Op::Dns {
+                        reply,
+                        name,
+                        query,
+                        deadline,
+                    });
+                }
+                let res = match r {
+                    Ok(addrs) => match addrs.first().map(|a| match a {
+                        IpAddress::Ipv4(v) => *v,
+                    }) {
+                        Some(v) => Ok(v),
+                        None => Err("domeniul nu are adresă IPv4"),
+                    },
                     Err(dns::GetQueryResultError::Pending) => {
                         s.cancel_query(query);
-                        fail(reply, net::DNS, "serverul DNS nu a răspuns");
-                        None
+                        Err("serverul DNS nu a răspuns")
                     }
-                    Err(_) => {
-                        fail(reply, net::DNS, "domeniul nu a fost găsit");
-                        None
+                    Err(_) => Err("domeniul nu a fost găsit"),
+                };
+                // Orice rezolvare a unui nume păzit îi adaugă adresa la pază.
+                if let Ok(v) = res {
+                    self.guard.learn(&name, v.octets());
+                }
+                if let Some(reply) = reply {
+                    match res {
+                        Ok(v) => answer(reply, net::DNS, true, &v.octets()),
+                        Err(why) => fail(reply, net::DNS, why),
                     }
                 }
+                None
             }
             Op::Connect {
                 reply,
@@ -1028,6 +1202,7 @@ fn main() -> i64 {
     loop {
         net.poll();
         net.complete();
+        net.guard_tick();
         let now = instant();
         let mut wait = 50_000_000u64;
         if let Some(d) = net.iface.poll_delay(now, &net.sockets) {
@@ -1051,6 +1226,11 @@ fn main() -> i64 {
         let n = m.header.cap_count as usize;
         if m.header.sender == 0 && m.header.label == label::IRQ {
             net.irqs += 1;
+            continue;
+        }
+        if m.header.sender == 0 && m.header.label == net::GUARD {
+            let p = m.payload(b).to_vec();
+            net.set_guard(&p);
             continue;
         }
         let call = m.header.flags.contains(MessageFlags::CALL) && n > 0;

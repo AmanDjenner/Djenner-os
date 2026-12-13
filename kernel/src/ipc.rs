@@ -404,6 +404,29 @@ pub fn call(
     Ok(MessageHeader { cap_count: 0, ..h })
 }
 
+/// RPC asincron: trimite cererea pe `h` (cu `CALL` și capătul de răspuns creat de kernel,
+/// ca la [`call`]) și întoarce, în spațiul apelantului, capătul `RECV` pe care va sosi
+/// răspunsul. Indicatorul `CALL` rămâne pus doar de kernel.
+pub fn call_start(h: Handle, label: u32, payload: &[u8]) -> Result<Handle, ErrorCode> {
+    let c = cap::check(h, ObjectKind::Channel, Rights::SEND)?;
+    let header = header_for(label, MessageFlags::CALL, payload)?;
+    let (mine, theirs) = create_pair();
+    let reply_cap = Cap::new(ObjectKind::Channel, theirs as u64, Rights::SEND);
+    let mut once = Some(reply_cap);
+    let sent = enqueue(c, header, payload, true, || {
+        Ok(once.take().into_iter().collect())
+    });
+    let mine_cap = Cap::new(ObjectKind::Channel, mine as u64, Rights::RECV);
+    if let Err(e) = sent {
+        if let Some(rc) = once {
+            release(&rc);
+        }
+        release(&mine_cap);
+        return Err(e);
+    }
+    Ok(cap::insert(mine_cap))
+}
+
 /// Adaugă o referință la capătul unei capabilități ținute de kernel în afara
 /// spațiilor de capabilități (se eliberează cu [`release`]).
 pub fn retain(c: &Cap) {
