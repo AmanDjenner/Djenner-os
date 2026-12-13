@@ -11,3 +11,4 @@ node_modules/
 models/
 # Discul de date persistent al mașinii virtuale interactive (ADR-0013).
 data/
+__pycache__/
