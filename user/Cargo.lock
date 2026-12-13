@@ -116,6 +116,7 @@ dependencies = [
  "djenner-abi",
  "djenner-compute",
  "djenner-rt",
+ "djenner-sec",
  "djenner-store",
  "serde_json",
  "smoltcp",
@@ -127,6 +128,14 @@ version = "0.2.0"
 dependencies = [
  "djenner-abi",
  "linked_list_allocator",
+]
+
+[[package]]
+name = "djenner-sec"
+version = "0.0.1"
+dependencies = [
+ "djenner-abi",
+ "sha2",
 ]
 
 [[package]]

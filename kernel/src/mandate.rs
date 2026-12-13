@@ -257,6 +257,14 @@ pub fn delegate(parent: Option<u64>, pid: TaskId, child: Mandate) -> Result<u64,
                 Services,
                 "mandat {p} · proces {pid}: delegare refuzată — {why}"
             );
+            crate::secjournal::event_m(
+                djenner_abi::secev::EventKind::DelegationRefused,
+                djenner_abi::secev::Severity::Low,
+                pid,
+                p,
+                [0; 4],
+                why,
+            );
             return Err(ErrorCode::PermissionDenied);
         }
     }
@@ -372,13 +380,35 @@ pub fn check(id: u64, pid: TaskId, action: Action, what: &str) -> Result<(), Err
             );
             Ok(())
         }
-        Decision::AskHuman => wait_for_approval(id, pid, action, what),
+        Decision::AskHuman => {
+            crate::secjournal::event_m(
+                djenner_abi::secev::EventKind::ApprovalAsked,
+                djenner_abi::secev::Severity::Info,
+                pid,
+                id,
+                [action.domain as u64, action.risk as u64, 0, 0],
+                what,
+            );
+            wait_for_approval(id, pid, action, what)
+        }
         Decision::Refuse(r) => {
             klog!(
                 Warn,
                 Services,
                 "mandat {id} · {name}#{pid}: {what} ({dom}, {risk}) → refuzat: {}",
                 r.description_ro()
+            );
+            crate::secjournal::event_m(
+                if expired {
+                    djenner_abi::secev::EventKind::MandateExpired
+                } else {
+                    djenner_abi::secev::EventKind::MandateRefused
+                },
+                djenner_abi::secev::Severity::Low,
+                pid,
+                id,
+                [action.domain as u64, action.risk as u64, 0, 0],
+                r.description_ro(),
             );
             if expired {
                 stop(id, EXPIRED);
@@ -526,6 +556,14 @@ pub fn requests() -> Vec<Request> {
 pub fn approve(rid: u64) -> Result<(), &'static str> {
     if set_req(rid, ReqState::Waiting, ReqState::Approved) {
         klog!(Info, Services, "administratorul a aprobat cererea #{rid}");
+        crate::secjournal::event_m(
+            djenner_abi::secev::EventKind::ApprovalDecided,
+            djenner_abi::secev::Severity::Info,
+            0,
+            0,
+            [1, rid, 0, 0],
+            "aprobat de administrator",
+        );
         Ok(())
     } else {
         Err("nu există o cerere în așteptare cu acest număr (vezi comanda cereri)")
@@ -536,6 +574,14 @@ pub fn approve(rid: u64) -> Result<(), &'static str> {
 pub fn reject(rid: u64) -> Result<(), &'static str> {
     if set_req(rid, ReqState::Waiting, ReqState::Rejected) {
         klog!(Info, Services, "administratorul a respins cererea #{rid}");
+        crate::secjournal::event_m(
+            djenner_abi::secev::EventKind::ApprovalDecided,
+            djenner_abi::secev::Severity::Info,
+            0,
+            0,
+            [0, rid, 0, 0],
+            "respins de administrator",
+        );
         Ok(())
     } else {
         Err("nu există o cerere în așteptare cu acest număr (vezi comanda cereri)")
@@ -588,6 +634,14 @@ pub fn reserve_memory(id: u64, pages: usize) -> Result<(), ErrorCode> {
             Services,
             "mandat {id}: alocare refuzată — depășește limita de memorie a mandatului"
         );
+        crate::secjournal::event_m(
+            djenner_abi::secev::EventKind::QuotaHit,
+            djenner_abi::secev::Severity::Low,
+            crate::scheduler::current_id(),
+            id,
+            [1, pages as u64, 0, 0],
+            "limita de memorie a mandatului",
+        );
         return Err(ErrorCode::NoMemory);
     }
     k.pages += pages;
@@ -614,6 +668,14 @@ pub fn reserve_process(id: u64) -> Result<(), ErrorCode> {
             Warn,
             Services,
             "mandat {id}: proces nou refuzat — limita de procese a mandatului este atinsă"
+        );
+        crate::secjournal::event_m(
+            djenner_abi::secev::EventKind::QuotaHit,
+            djenner_abi::secev::Severity::Low,
+            crate::scheduler::current_id(),
+            id,
+            [2, 0, 0, 0],
+            "limita de procese a mandatului",
         );
         Err(ErrorCode::PermissionDenied)
     }
@@ -678,6 +740,14 @@ pub fn pause(id: u64) -> Result<usize, ErrorCode> {
         Services,
         "OPRIRE DE URGENȚĂ — PAUSE pe mandatul {id}: {n} procese suspendate"
     );
+    crate::secjournal::event_m(
+        djenner_abi::secev::EventKind::EmergencyStop,
+        djenner_abi::secev::Severity::Medium,
+        0,
+        id,
+        [id, 1, n as u64, 0],
+        "PAUSE din consolă",
+    );
     scheduler::request_resched();
     Ok(n)
 }
@@ -696,12 +766,24 @@ pub fn resume(id: u64) -> Result<usize, ErrorCode> {
             k.members.iter().copied().collect()
         };
         for p in members {
+            // Un proces în carantină rămâne suspendat până la `elibereaza` (ADR-0016 §5).
+            if crate::contain::is_quarantined(p) {
+                continue;
+            }
             if scheduler::set_paused(p, false) {
                 n += 1;
             }
         }
     }
     kannounce!(Info, Services, "mandatul {id} reluat: {n} procese");
+    crate::secjournal::event_m(
+        djenner_abi::secev::EventKind::EmergencyStop,
+        djenner_abi::secev::Severity::Info,
+        0,
+        id,
+        [id, 3, n as u64, 0],
+        "RESUME din consolă",
+    );
     Ok(n)
 }
 
@@ -743,6 +825,18 @@ pub fn stop(id: u64, reason: &str) -> (usize, usize) {
     } else {
         "OPRIRE DE URGENȚĂ"
     };
+    crate::secjournal::event_m(
+        if reason == EXPIRED {
+            djenner_abi::secev::EventKind::MandateExpired
+        } else {
+            djenner_abi::secev::EventKind::EmergencyStop
+        },
+        djenner_abi::secev::Severity::Medium,
+        0,
+        id,
+        [id, 2, procs as u64, caps as u64],
+        reason,
+    );
     if procs > 0 || caps > 0 {
         kannounce!(
             Warn,

@@ -22,6 +22,8 @@ djenner-mm = { path = "../core/mm" }
 djenner-elf = { path = "../core/elf" }
 # ResourceManager-ul cloudului hibrid (ADR-0015); kernelul doar afișează registrul.
 djenner-compute = { path = "../core/compute" }
+# Lanțul jurnalului de securitate (ADR-0012), comun cu serviciile.
+djenner-sec = { path = "../core/sec" }
 
 [features]
 # Doar pentru QEMU: la final închide mașina virtuală prin isa-debug-exit (0xF4),

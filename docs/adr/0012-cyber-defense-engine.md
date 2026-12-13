@@ -1,6 +1,9 @@
 # ADR-0012: DJENNER Cyber Defense Engine (CDE)
 
-* Stare: **propusă** (proiectare, 2026-12-13) — nimic din acest ADR nu este implementat
+* Stare: **acceptată pentru fundație** (v0.5, 2026-12-13: administratorul a cerut integrarea
+  fundației — jurnal, magistrala de evenimente, monitorizare, detecție deterministă, incidente,
+  pregătirea izolării). Etapele D–F (analiza AI, intel, criminalistică, agenți de securitate)
+  rămân **propuse**. Proiectare inițială: 2026-12-13.
 * Documentație: [docs/security/](../security/README.md)
 * Legături: ADR-0002 (capabilități), ADR-0004 (AI în user space), ADR-0007 (mod autonom),
   ADR-0008 (mandate în kernel), ADR-0009 (aprobare, paznic), ADR-0010 (rețea), ADR-0011 (AI, DACP)

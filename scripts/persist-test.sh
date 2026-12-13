@@ -3,9 +3,13 @@
 # suitei de teste pe ACELAȘI disc de date, cu o corupere deliberată între ele.
 #
 #   pornirea 1: disc nou → formatare DJFS, date de test, memoria agenților salvată;
-#   între porniri: un bloc al fișierului sistem/test/corupt modificat brut (CRC greșit) și
-#                  o înregistrare a jurnalului modificată cu CRC-urile recalculate;
-#   pornirea 2: datele și memoria agenților recuperate; ambele corupții detectate.
+#   între porniri: un bloc al fișierului sistem/test/corupt modificat brut (CRC greșit),
+#                  o înregistrare a jurnalului modificată cu CRC-urile recalculate și
+#                  jurnalul de securitate (ADR-0012) atacat în două feluri: trunchiat pe o
+#                  copie (detectabil doar cu sigiliul final de pe serial, de verificatorul
+#                  extern scripts/djfs-sec.py) și modificat la mijloc cu CRC-uri recalculate
+#                  (detectat la montare de lanțul SHA-256, segmentul pus în carantină);
+#   pornirea 2: datele și memoria agenților recuperate; toate corupțiile detectate.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
@@ -35,9 +39,27 @@ expect 1 "disc nou formatat DJFS" "stocare: disc gol; îl formatez DJFS"
 expect 1 "prima pornire de pe disc" "pornirea nr\. 1 de pe acest disc"
 expect 1 "agent nou fără memorie" "agent_ai: memorie persistentă goală"
 
+echo "== jurnalul de securitate: verificatorul extern =="
+python3 "$ROOT/scripts/djfs-sec.py" verifica "$IMG" "$TARGET_DIR/persist-1.log" \
+  || fail "copia intactă a jurnalului de securitate nu se verifică cu sigiliile de pe serial"
+grep -qE "SIGILIU pornire=1 seq=[0-9]+ hash=[0-9a-f]{64} \(oprire\)" "$TARGET_DIR/persist-1.log" \
+  || fail "sigiliul final „oprire” lipsește de pe serial"
+echo "  ✓ copia intactă: lanț valid, sigiliul final prezent pe disc"
+cp "$IMG" "$IMG.trunchiat"
+python3 "$ROOT/scripts/djfs-sec.py" trunchiaza "$IMG.trunchiat" 2
+if python3 "$ROOT/scripts/djfs-sec.py" verifica "$IMG.trunchiat" "$TARGET_DIR/persist-1.log"; then
+  fail "trunchierea jurnalului de securitate nu a fost detectată de sigiliul final"
+fi
+rm -f "$IMG.trunchiat"
+echo "  ✓ trunchierea (consistentă pentru DJFS și pentru lanț) detectată de sigiliul de pe serial"
+
 echo "== corupere deliberată =="
 python3 "$ROOT/scripts/djfs-tamper.py" flip "$IMG" "STO-MARCAJ-CORUPTIE"
 python3 "$ROOT/scripts/djfs-tamper.py" jurnal "$IMG"
+python3 "$ROOT/scripts/djfs-sec.py" modifica "$IMG" 5
+if python3 "$ROOT/scripts/djfs-sec.py" verifica "$IMG" >/dev/null; then
+  fail "verificatorul extern nu a detectat modificarea jurnalului de securitate"
+fi
 
 DJENNER_NO_BUILD=1 boot 2 0
 expect 2 "a doua pornire de pe același disc" "pornirea nr\. 2 de pe acest disc"
@@ -47,4 +69,10 @@ expect 2 "experiența agentului AI recuperată (episoade)" "agent_ai: memorie re
 expect 2 "bloc corupt detectat (CRC), citire refuzată" "STO-05: corupție detectată în sistem/test/corupt"
 expect 2 "jurnal modificat cu CRC recalculat: lanțul SHA-256 rupt" "INTEGRITATEA JURNALULUI COMPROMISĂ: jurnal: înregistrarea 2 .*hash-ul nu corespunde"
 expect 2 "jurnal nou, verificat după carantină" "STO-06: jurnal: lanț verificat"
+expect 2 "jurnal de securitate modificat cu CRC recalculat: detectat la montare" "JURNALUL DE SECURITATE PERSISTENT A FOST MODIFICAT: .*înregistrarea [0-9]+"
+expect 2 "constatarea kernelului despre copia modificată (risc ridicat)" "JURNALUL DE SECURITATE DE PE DISC A FOST MODIFICAT: .*carantină"
+expect 2 "jurnal de securitate nou, verificat după carantină" "SEC-05: jurnal de securitate: lanț verificat"
+python3 "$ROOT/scripts/djfs-sec.py" verifica "$IMG" "$TARGET_DIR/persist-2.log" \
+  || fail "jurnalul de securitate al pornirii 2 nu se verifică extern"
+echo "  ✓ jurnalul de securitate al pornirii 2: verificat extern, sigiliul final pe disc"
 echo "REZULTAT: PER-01 trece — persistență după repornire și integritate verificate"

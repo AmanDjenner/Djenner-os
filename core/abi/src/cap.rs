@@ -32,8 +32,11 @@ impl Rights {
     pub const GRANT: Rights = Rights(1 << 5);
     /// Administrare (oprire serviciu, schimbare politici).
     pub const MANAGE: Rights = Rights(1 << 6);
+    /// Doar adăugare (jurnalul de securitate, ADR-0012): nu implică `WRITE`; nu există drept
+    /// de ștergere.
+    pub const APPEND: Rights = Rights(1 << 7);
 
-    const KNOWN_BITS: u32 = (1 << 7) - 1;
+    const KNOWN_BITS: u32 = (1 << 8) - 1;
 
     /// Construiește din biți; `None` dacă sunt setați biți nedefiniți.
     pub const fn from_bits(bits: u32) -> Option<Self> {
@@ -115,6 +118,8 @@ pub enum ObjectKind {
     AuditLog = 7,
     /// Dispozitiv PCI dat unui driver din spațiul utilizator (ADR-0010).
     Device = 8,
+    /// Primitivele de izolare (ADR-0012): doar serviciul `aparare`; niciodată într-un mandat.
+    Containment = 9,
 }
 
 impl ObjectKind {
@@ -129,6 +134,7 @@ impl ObjectKind {
             6 => Self::Service,
             7 => Self::AuditLog,
             8 => Self::Device,
+            9 => Self::Containment,
             _ => return None,
         })
     }
@@ -154,7 +160,7 @@ mod tests {
 
     #[test]
     fn restrict_nu_adauga_niciodata_drepturi() {
-        // Verificare exhaustivă pe tot spațiul de drepturi definite (2^7 × 2^7).
+        // Verificare exhaustivă pe tot spațiul de drepturi definite (2^8 × 2^8).
         for a in 0..=Rights::KNOWN_BITS {
             for m in 0..=Rights::KNOWN_BITS {
                 let src = Rights::from_bits(a).unwrap();
@@ -166,7 +172,9 @@ mod tests {
 
     #[test]
     fn bitii_nedefiniti_sunt_respinsi() {
-        assert_eq!(Rights::from_bits(1 << 7), None);
+        assert_eq!(Rights::from_bits(1 << 8), None);
+        assert!(Rights::from_bits(1 << 7).is_some_and(|r| r == Rights::APPEND));
+        assert!(!Rights::APPEND.contains(Rights::WRITE));
         assert_eq!(Rights::from_bits(u32::MAX), None);
         assert!(Rights::from_bits(Rights::KNOWN_BITS).is_some());
     }
@@ -185,10 +193,10 @@ mod tests {
 
     #[test]
     fn object_kind_round_trip() {
-        for v in 1..=8 {
+        for v in 1..=9 {
             assert_eq!(ObjectKind::from_raw(v).map(|k| k as u32), Some(v));
         }
         assert_eq!(ObjectKind::from_raw(0), None);
-        assert_eq!(ObjectKind::from_raw(9), None);
+        assert_eq!(ObjectKind::from_raw(10), None);
     }
 }

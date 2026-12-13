@@ -167,10 +167,15 @@ pub fn dispatch(frame: &mut InterruptFrame) {
     let a = [
         frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8, frame.r9,
     ];
-    let result = match Syscall::from_number(frame.rax) {
+    let number = frame.rax;
+    let result = match Syscall::from_number(number) {
         Some(call) => handle(pid, call, a),
         None => Err(ErrorCode::Unsupported),
     };
+    // Magistrala de evenimente de securitate (ADR-0012): doar refuzurile, nu apelurile reușite.
+    if frame.cs & 3 == 3 {
+        security_event(pid, number, &result);
+    }
     match result {
         Ok(v) => {
             frame.rax = 0;
@@ -183,14 +188,84 @@ pub fn dispatch(frame: &mut InterruptFrame) {
     }
 }
 
+/// Evenimentele de securitate ale unui syscall refuzat: handle invalid / drepturi lipsă pe
+/// un apel cu handle, syscall necunoscut. Refuzurile de mandat sunt emise de `mandate::check`.
+fn security_event(pid: TaskId, number: u64, result: &Result<u64, ErrorCode>) {
+    use djenner_abi::secev::{EventKind, Severity};
+    let Err(e) = result else { return };
+    let call = Syscall::from_number(number);
+    let handle_call = matches!(
+        call,
+        Some(
+            Syscall::ChannelSend
+                | Syscall::ChannelRecv
+                | Syscall::ChannelCall
+                | Syscall::HandleClose
+                | Syscall::HandleRestrict
+                | Syscall::HandleInspect
+                | Syscall::HandleRevoke
+                | Syscall::DeviceInfo
+                | Syscall::DeviceConfigRead
+                | Syscall::DeviceMap
+                | Syscall::DmaAlloc
+                | Syscall::SecRead
+                | Syscall::SecSubscribe
+                | Syscall::SecAppend
+                | Syscall::SecCheckpoint
+                | Syscall::Contain
+                | Syscall::ContainRelease
+                | Syscall::SystemInfo
+        )
+    );
+    match (call, e) {
+        (None, _) => crate::secjournal::event(
+            EventKind::SyscallUnknown,
+            Severity::Low,
+            pid,
+            [number, 0, 0, 0],
+            "syscall necunoscut",
+        ),
+        (Some(_), ErrorCode::InvalidHandle) | (Some(_), ErrorCode::PermissionDenied)
+            if handle_call =>
+        {
+            crate::secjournal::event(
+                EventKind::CapDenied,
+                Severity::Low,
+                pid,
+                [number, u64::from(e.as_raw()), 0, 0],
+                e.description_ro(),
+            )
+        }
+        _ => {}
+    }
+}
+
+/// Capabilitatea `AuditLog`. Un proces cu mandat e refuzat chiar dacă o deține (domeniul
+/// „audit” e protejat, ADR-0007): agenții nu citesc și nu scriu jurnalul de securitate.
+fn audit_cap(pid: TaskId, v: u64, need: Rights) -> Result<cap::Cap, ErrorCode> {
+    let c = cap::check(handle_arg(v)?, ObjectKind::AuditLog, need)?;
+    if process::mandate_of(pid).is_some() {
+        return Err(ErrorCode::PermissionDenied);
+    }
+    Ok(c)
+}
+
 fn handle(pid: TaskId, call: Syscall, a: [u64; 6]) -> Result<u64, ErrorCode> {
     let pml4 = scheduler::current_cr3();
     match call {
         Syscall::Log => {
-            let level = u8::try_from(a[0])
+            let asked = u8::try_from(a[0])
                 .ok()
                 .and_then(LogLevel::from_raw)
                 .ok_or(ErrorCode::InvalidArgument)?;
+            // G2: un proces sub mandat (agent) nu poate scrie la nivelul „Eroare”; linia e
+            // scrisă ca „Atenție”, iar tentativa apare în jurnalul de securitate.
+            let mandated = process::mandate_of(pid).is_some();
+            let level = if mandated && asked == LogLevel::Error {
+                LogLevel::Warn
+            } else {
+                asked
+            };
             // Subsistemul e validat (compatibilitate), dar o linie a unui proces e mereu
             // „Servicii”: un proces nu poate semna ca „Securitate” sau „Kernel” (G2).
             u8::try_from(a[1])
@@ -206,6 +281,30 @@ fn handle(pid: TaskId, call: Syscall, a: [u64; 6]) -> Result<u64, ErrorCode> {
                 Subsystem::Services,
                 format_args!("[{name}#{pid}] {clean}"),
             );
+            use djenner_abi::secev::{EventKind, Severity};
+            let changed = clean
+                .chars()
+                .zip(text.chars())
+                .filter(|(a, b)| a != b)
+                .count();
+            if changed > 0 {
+                crate::secjournal::event(
+                    EventKind::LogForgery,
+                    Severity::Low,
+                    pid,
+                    [changed as u64, 0, 0, 0],
+                    "caractere de control neutralizate în jurnal",
+                );
+            }
+            if level != asked {
+                crate::secjournal::event(
+                    EventKind::LogLevelCapped,
+                    Severity::Low,
+                    pid,
+                    [asked as u64, level as u64, 0, 0],
+                    "nivelul „Eroare” cerut de un agent",
+                );
+            }
             Ok(0)
         }
         Syscall::Yield => {
@@ -426,9 +525,19 @@ fn handle(pid: TaskId, call: Syscall, a: [u64; 6]) -> Result<u64, ErrorCode> {
                 }
                 parent_mandate
             };
-            // Capabilitățile se mută doar după ce toate au fost verificate (GRANT).
+            // Capabilitățile se mută doar după ce toate au fost verificate (GRANT). Un proces
+            // sub mandat nu primește niciodată jurnalul de audit, izolarea sau un dispozitiv.
             for h in &handles[..ncaps] {
-                if !cap::get(*h)?.rights.can_transfer() {
+                let c = cap::get(*h)?;
+                if !c.rights.can_transfer() {
+                    return Err(ErrorCode::PermissionDenied);
+                }
+                if child_mandate.is_some()
+                    && matches!(
+                        c.kind,
+                        ObjectKind::AuditLog | ObjectKind::Containment | ObjectKind::Device
+                    )
+                {
                     return Err(ErrorCode::PermissionDenied);
                 }
             }
@@ -551,6 +660,52 @@ fn handle(pid: TaskId, call: Syscall, a: [u64; 6]) -> Result<u64, ErrorCode> {
                 memory::copy_to_user(pml4, a[1], &phys.to_le_bytes())?;
             }
             Ok(virt)
+        }
+        Syscall::SecRead => {
+            audit_cap(pid, a[0], Rights::READ)?;
+            let max = (a[3] as usize / djenner_abi::secev::RECORD_SIZE).min(24);
+            let recs = crate::secjournal::read(a[1], max);
+            let mut bytes = alloc::vec::Vec::with_capacity(recs.len() * 160);
+            for r in &recs {
+                bytes.extend_from_slice(r);
+            }
+            memory::copy_to_user(pml4, a[2], &bytes)?;
+            Ok(recs.len() as u64)
+        }
+        Syscall::SecSubscribe => {
+            audit_cap(pid, a[0], Rights::READ)?;
+            let ch = cap::check(handle_arg(a[1])?, ObjectKind::Channel, Rights::SEND)?;
+            crate::ipc::retain(&ch);
+            crate::secjournal::subscribe(pid, ch);
+            klog!(
+                Info,
+                Security,
+                "jurnalul de securitate: procesul {pid} s-a abonat"
+            );
+            Ok(0)
+        }
+        Syscall::SecAppend => {
+            audit_cap(pid, a[0], Rights::APPEND)?;
+            let (buf, len) =
+                read_user::<{ djenner_abi::secev::APPEND_HEADER + 256 }>(pml4, a[1], a[2])?;
+            crate::secjournal::append_finding(pid, &buf[..len])
+        }
+        Syscall::SecCheckpoint => {
+            audit_cap(pid, a[0], Rights::READ)?;
+            let (boot, seq, head) = crate::secjournal::checkpoint();
+            let mut out = [0u8; djenner_abi::secev::CHECKPOINT_SIZE];
+            out[..8].copy_from_slice(&seq.to_le_bytes());
+            out[8..40].copy_from_slice(&head);
+            out[40..48].copy_from_slice(&boot.to_le_bytes());
+            memory::copy_to_user(pml4, a[1], &out)?;
+            Ok(seq)
+        }
+        Syscall::Contain | Syscall::ContainRelease => {
+            cap::check(handle_arg(a[0])?, ObjectKind::Containment, Rights::MANAGE)?;
+            if process::mandate_of(pid).is_some() {
+                return Err(ErrorCode::PermissionDenied);
+            }
+            crate::contain::apply(pid, call == Syscall::Contain, a[1], a[2], a[3])
         }
         Syscall::MandateQuery => {
             let m = process::mandate_of(pid).ok_or(ErrorCode::NotFound)?;

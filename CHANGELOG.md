@@ -2,6 +2,27 @@
 
 Doar ce a fost verificat apare ca „gata”. Detaliile testelor: docs/TESTING.md.
 
+## v0.5.0 — în lucru (etape mici, fiecare verificată înainte de commit)
+### Etapa A: jurnalul de securitate în kernel (ADR-0012 fundație, ADR-0016 §5)
+* Revizuirea ADR-0012..0015 (`docs/architecture/ADR_REVIEW_v0.5.md`) și ADR-0016 (propus):
+  planurile Control/Agent/Inferență/Securitate, gateway, registru, resurse.
+* ABI: `secev` (înregistrare de 160 o, 30 de tipuri, severitate, sursă), `contain`,
+  `registry`, `resource`; syscall-urile 0x84–0x89; dreptul `APPEND`; tipul `Containment`.
+* `core/sec` (nou, testat pe host: 12 teste): lanțul SHA-256 cu geneză legată de pornirea
+  anterioară și goluri declarate, verificarea de sigilii, regulile deterministe de detecție
+  și registrul de incidente (folosite din etapa E).
+* Kernel: `secjournal` — evenimente structurate la punctele de decizie (mandat, aprobări,
+  delegare, cote, procese, syscall-uri necunoscute, capabilități refuzate, G1/G2, oprire de
+  urgență), lanț calculat **de kernel**, limitarea rafalelor la 50/s per proces cu agregare,
+  sigilii pe serial la 256 de înregistrări / 60 s / oprire; copia pe disc prin `stocare`
+  (acceptată doar dacă continuă lanțul); firul `sec-paznic`; izolare reversibilă (carantină)
+  doar pentru agenți. **G1 și G2 reparate; G5 redus** (vezi limitarea de mai jos).
+* Consolă: `jurnal securitate [n]`, `verifica jurnal`, `sigiliu`, `carantina [PID]`,
+  `elibereaza <PID>`.
+* `scripts/djfs-sec.py`: verificator extern; PER-01 extins cu trunchiere și modificare.
+* Limitare cunoscută: lanțul nu are cheie (HMAC); o copie de pe disc rescrisă integral e
+  detectată doar comparând cu sigiliile de pe serial (propunerea P1 așteaptă aprobare).
+
 ## v0.4.0 — 2026-12-13 (verificat în QEMU: 69 de teste T3, PER-01, IMG-01)
 ### Etapa A: stocare persistentă (ADR-0013, ADR-0014)
 * `MASTER_ARCHITECTURE.md` și `docs/architecture/HYBRID_AI_CLOUD.md` (lipseau; propuse).

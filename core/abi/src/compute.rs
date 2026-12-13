@@ -13,6 +13,27 @@ use crate::ipc::label::SERVICE_BASE;
 pub const INFER: u32 = SERVICE_BASE + 0x25;
 /// Backend-urile de calcul cunoscute: listă de [`BackendInfo`] codificate.
 pub const BACKENDS: u32 = SERVICE_BASE + 0x26;
+/// Streaming (ADR-0016 §2, model „pull”): `AIRequest` → `id:u32`; cererea rulează în
+/// gateway, iar textul se ia cu [`INFER_POLL`].
+pub const INFER_START: u32 = SERVICE_BASE + 0x27;
+/// `id:u32` → `stare:u8` ([`stream`]) + textul nou de la interogarea anterioară; la
+/// `FAILED`, textul e explicația. Doar procesul care a pornit cererea o poate citi.
+pub const INFER_POLL: u32 = SERVICE_BASE + 0x28;
+/// Evidența utilizării gateway-ului (text: totaluri, pe proces, pe nod).
+pub const USAGE: u32 = SERVICE_BASE + 0x29;
+/// Doar kernelul: termenul implicit al cererilor, `ms:u32` (testele de timeout).
+pub const SET_TIMEOUT: u32 = SERVICE_BASE + 0x2A;
+
+/// Stările unei cereri în flux.
+pub mod stream {
+    /// Generarea continuă.
+    pub const RUNNING: u8 = 0;
+    /// Gata: textul primit e ultimul.
+    pub const DONE: u8 = 1;
+    /// Eșuată: textul e explicația.
+    pub const FAILED: u8 = 2;
+}
+
 /// Versiunea formatului binar.
 pub const VERSION: u8 = 1;
 /// Mesaje maxime într-o cerere.

@@ -110,6 +110,24 @@ const COMMANDS: &[(&str, &str)] = &[
         "verifica stocare",
         "verifică sumele de control și lanțul jurnalului",
     ),
+    ("Securitate (ADR-0012)", ""),
+    (
+        "jurnal securitate [n]",
+        "ultimele n evenimente de securitate (structurate, cu lanț SHA-256)",
+    ),
+    (
+        "verifica jurnal",
+        "verifică lanțul în memorie și copia de pe disc; afișează sigiliul",
+    ),
+    (
+        "sigiliu",
+        "sigiliu nou: capătul lanțului, scris și pe serial",
+    ),
+    (
+        "carantina [PID]",
+        "suspendă un agent (reversibil), independent de aparare",
+    ),
+    ("elibereaza <PID>", "scoate un agent din carantină"),
     ("Agenți AI (model local)", ""),
     ("agent nou", "model + mandat + sarcină → pornește agent_ai"),
     ("agenti", "agenții care rulează"),
@@ -404,6 +422,13 @@ pub fn execute(line: &str) -> bool {
         "cereri" => admin::requests(),
         "aproba" => report(admin::decide(arg, true)),
         "respinge" => report(admin::decide(arg, false)),
+        "jurnal" if arg.starts_with("securitate") => {
+            report(admin::sec_journal(arg.trim_start_matches("securitate")))
+        }
+        "verifica" if arg == "jurnal" => report(admin::sec_verify()),
+        "sigiliu" => report(admin::sec_seal()),
+        "carantina" => report(admin::quarantine(arg)),
+        "elibereaza" => report(admin::release(arg)),
         "jurnal" if arg.starts_with("disc") => {
             report(admin::disk_journal(arg.trim_start_matches("disc")))
         }
@@ -478,11 +503,13 @@ pub fn execute(line: &str) -> bool {
         }
         "repornire" => {
             say!(console::YELLOW, "repornesc...\n");
+            crate::storage::shutdown_flush();
             // SAFETY: comanda 0xFE a controllerului i8042 pulsează linia de reset a CPU.
             unsafe { arch::outb(0x64, 0xFE) };
         }
         "oprire" => {
             say!(console::YELLOW, "opresc mașina virtuală...\n");
+            crate::storage::shutdown_flush();
             // SAFETY: portul ACPI PM1a_CNT al mașinii QEMU q35 (SLP_TYP=5, SLP_EN).
             // Pe alt hardware nu are efect, iar sistemul rămâne oprit în `hlt`.
             unsafe { arch::outw(0x604, 0x2000) };

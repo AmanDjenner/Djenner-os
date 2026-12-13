@@ -437,10 +437,37 @@ pub fn call_timeout(
     timeout_ns: u64,
     abort: &mut dyn FnMut() -> bool,
 ) -> Result<MessageHeader, ErrorCode> {
+    call_timeout_as(c, label, payload, reply, timeout_ns, abort, false)
+}
+
+/// Ca [`call_timeout`], dar cererea poartă expeditorul 0 (kernelul): pentru cererile
+/// rezervate kernelului trimise din firele lui (ex. `jurnal-disc` → `stocare`).
+pub fn call_kernel(
+    c: Cap,
+    label: u32,
+    payload: &[u8],
+    reply: &mut [u8],
+    timeout_ns: u64,
+) -> Result<MessageHeader, ErrorCode> {
+    call_timeout_as(c, label, payload, reply, timeout_ns, &mut || false, true)
+}
+
+fn call_timeout_as(
+    c: Cap,
+    label: u32,
+    payload: &[u8],
+    reply: &mut [u8],
+    timeout_ns: u64,
+    abort: &mut dyn FnMut() -> bool,
+    as_kernel: bool,
+) -> Result<MessageHeader, ErrorCode> {
     if c.kind != ObjectKind::Channel || !c.rights.contains(Rights::SEND) {
         return Err(ErrorCode::PermissionDenied);
     }
-    let header = header_for(label, MessageFlags::CALL, payload)?;
+    let mut header = header_for(label, MessageFlags::CALL, payload)?;
+    if as_kernel {
+        header.sender = 0;
+    }
     let (mine, theirs) = create_pair();
     let reply_cap = Cap::new(ObjectKind::Channel, theirs as u64, Rights::SEND);
     let mut once = Some(reply_cap);

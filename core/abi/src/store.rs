@@ -34,6 +34,13 @@ pub const VERIFY: u32 = SERVICE_BASE + 0x39;
 pub const JOURNAL_TAIL: u32 = SERVICE_BASE + 0x3A;
 /// Doar de la kernel: lista fișierelor dintr-un spațiu (text) — `fisiere [agent]`.
 pub const LIST_NS: u32 = SERVICE_BASE + 0x3B;
+/// Doar de la kernel: capătul copiei persistente a jurnalului de securitate (ADR-0012), verificată
+/// la montare → `pornire:u64 seq:u64 capăt:[u8;32] înregistrări:u64 rupt:u8` + explicația
+/// rupturii (text, dacă `rupt = 1`; segmentul a fost pus în carantină).
+pub const SEC_HEAD: u32 = SERVICE_BASE + 0x3C;
+/// Doar de la kernel: înregistrări `SecRecord` (n × 160 o) deja înlănțuite de kernel; adăugate
+/// doar dacă continuă lanțul de pe disc.
+pub const SEC_APPEND: u32 = SERVICE_BASE + 0x3D;
 
 /// `PUT`: începutul unui fișier nou.
 pub const PUT_FIRST: u8 = 1;

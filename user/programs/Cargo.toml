@@ -15,6 +15,8 @@ djenner-abi = { path = "../../core/abi" }
 djenner-store = { path = "../../core/store" }
 # Abstracția de calcul AI și ResourceManager-ul (ADR-0015), testate pe host.
 djenner-compute = { path = "../../core/compute" }
+# Lanțul jurnalului de securitate, detectoarele și incidentele (ADR-0012), testate pe host.
+djenner-sec = { path = "../../core/sec" }
 # Stiva TCP/IP a serviciului `retea` (ADR-0010): bibliotecă matură, no_std.
 smoltcp = { version = "0.12", default-features = false, features = [
     "alloc", "medium-ethernet", "proto-ipv4", "proto-dhcpv4", "proto-dns",

@@ -66,6 +66,14 @@ name = "djenner-mm"
 version = "0.0.1"
 
 [[package]]
+name = "djenner-sec"
+version = "0.0.1"
+dependencies = [
+ "djenner-abi",
+ "sha2",
+]
+
+[[package]]
 name = "djenner-store"
 version = "0.0.1"
 dependencies = [

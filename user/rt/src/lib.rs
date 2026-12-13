@@ -534,6 +534,94 @@ pub fn process_terminate(task: Handle) -> SysResult<()> {
     sys(Syscall::ProcessTerminate, [u64::from(task), 0, 0, 0, 0, 0]).map(|_| ())
 }
 
+/// Jurnalul de securitate (ADR-0012): înregistrările cu `seq > after` → `out` (multiplu de
+/// 160 o); întoarce câte au fost copiate. Cere `AuditLog` cu `READ`.
+pub fn sec_read(cap: Handle, after: u64, out: &mut [u8]) -> SysResult<usize> {
+    sys(
+        Syscall::SecRead,
+        [
+            u64::from(cap),
+            after,
+            out.as_mut_ptr() as u64,
+            out.len() as u64,
+            0,
+            0,
+        ],
+    )
+    .map(|n| n as usize)
+}
+
+/// Abonare: kernelul anunță pe canalul `channel` (handle cu `SEND`) înregistrările noi.
+pub fn sec_subscribe(cap: Handle, channel: Handle) -> SysResult<()> {
+    sys(
+        Syscall::SecSubscribe,
+        [u64::from(cap), u64::from(channel), 0, 0, 0, 0],
+    )
+    .map(|_| ())
+}
+
+/// O constatare în jurnalul de securitate (`AuditLog` cu `APPEND`); autorul îl pune kernelul.
+pub fn sec_append(
+    cap: Handle,
+    kind: djenner_abi::secev::EventKind,
+    severity: djenner_abi::secev::Severity,
+    subject: u32,
+    args: [u64; 3],
+    text: &str,
+) -> SysResult<u64> {
+    let mut b = [0u8; djenner_abi::secev::APPEND_HEADER + 256];
+    b[0..2].copy_from_slice(&(kind as u16).to_le_bytes());
+    b[2] = severity as u8;
+    b[4..8].copy_from_slice(&subject.to_le_bytes());
+    for (i, a) in args.iter().enumerate() {
+        b[8 + i * 8..16 + i * 8].copy_from_slice(&a.to_le_bytes());
+    }
+    let mut n = text.len().min(256);
+    while !text.is_char_boundary(n) {
+        n -= 1;
+    }
+    let h = djenner_abi::secev::APPEND_HEADER;
+    b[h..h + n].copy_from_slice(&text.as_bytes()[..n]);
+    sys(
+        Syscall::SecAppend,
+        [u64::from(cap), b.as_ptr() as u64, (h + n) as u64, 0, 0, 0],
+    )
+}
+
+/// Sigiliul curent: (seq, capăt, pornire).
+pub fn sec_checkpoint(cap: Handle) -> SysResult<(u64, [u8; 32], u64)> {
+    let mut b = [0u8; djenner_abi::secev::CHECKPOINT_SIZE];
+    sys(
+        Syscall::SecCheckpoint,
+        [u64::from(cap), b.as_mut_ptr() as u64, 0, 0, 0, 0],
+    )?;
+    let mut h = [0u8; 32];
+    h.copy_from_slice(&b[8..40]);
+    Ok((
+        u64::from_le_bytes(b[..8].try_into().unwrap_or([0; 8])),
+        h,
+        u64::from_le_bytes(b[40..48].try_into().unwrap_or([0; 8])),
+    ))
+}
+
+/// Izolare reversibilă (`Containment`): acțiunea [`djenner_abi::contain::Action`].
+pub fn contain(cap: Handle, pid: u32, action: u64, incident: u64) -> SysResult<()> {
+    sys(
+        Syscall::Contain,
+        [u64::from(cap), u64::from(pid), action, incident, 0, 0],
+    )
+    .map(|_| ())
+}
+
+/// Eliberarea din carantină.
+pub fn contain_release(cap: Handle, pid: u32) -> SysResult<()> {
+    sys(
+        Syscall::ContainRelease,
+        [u64::from(cap), u64::from(pid), 0, 0, 0, 0],
+    )
+    .map(|_| ())
+}
+
 /// Apel brut cu un număr arbitrar (pentru testele de securitate).
 pub fn raw_call(number: u64) -> SysResult<u64> {
     let (rax, rdx) = raw_syscall(number, [0; 6]);

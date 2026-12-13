@@ -218,6 +218,16 @@ pub fn spawn(name: &str, caps: Vec<Cap>, mandate_id: Option<u64>) -> Result<Task
         cap::insert_for(id, c);
     }
     klog!(Info, Services, "proces {id} „{pname}” pornit în inelul 3");
+    if let Some(m) = mandate_id {
+        crate::secjournal::event_m(
+            djenner_abi::secev::EventKind::ProcSpawn,
+            djenner_abi::secev::Severity::Info,
+            id,
+            m,
+            [0; 4],
+            pname,
+        );
+    }
     scheduler::set_paused(id, false);
     Ok(id)
 }
@@ -307,6 +317,32 @@ pub fn terminate(id: TaskId, status: Status) {
     };
     let lvl_err = matches!(status, Status::Faulted(_));
     let name = name_of(id).unwrap_or("?");
+    if lvl_err || m.is_some() {
+        crate::secjournal::event_m(
+            if lvl_err {
+                djenner_abi::secev::EventKind::ProcFault
+            } else {
+                djenner_abi::secev::EventKind::ProcExit
+            },
+            if lvl_err {
+                djenner_abi::secev::Severity::Medium
+            } else {
+                djenner_abi::secev::Severity::Info
+            },
+            id,
+            m.unwrap_or(0),
+            [
+                match &status {
+                    Status::Exited(c) => *c as u64,
+                    _ => 0,
+                },
+                0,
+                0,
+                0,
+            ],
+            &what,
+        );
+    }
     if lvl_err {
         klog!(
             Warn,

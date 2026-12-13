@@ -17,6 +17,7 @@ mod cluster;
 mod computetests;
 mod console;
 mod consoletests;
+mod contain;
 mod gdt;
 mod interrupts;
 mod ipc;
@@ -25,11 +26,14 @@ mod log;
 mod mandate;
 mod memory;
 mod nettests;
+mod paznic;
 mod pci;
 mod pit;
 mod process;
 mod qemu;
 mod scheduler;
+mod secjournal;
+mod sectests;
 mod serial;
 mod services;
 mod shell;
@@ -130,7 +134,9 @@ pub extern "sysv64" fn kernel_entry(info: *const BootInfo) -> ! {
         panic!("serviciile nu au pornit: {}", e.description_ro());
     }
     storage::wait_ready();
+    storage::security_init();
     storage::start();
+    paznic::start();
     klog!(
         Info,
         Boot,
@@ -151,6 +157,7 @@ pub extern "sysv64" fn kernel_entry(info: *const BootInfo) -> ! {
             nettests::TESTS,
             aitests::TESTS,
             computetests::TESTS,
+            sectests::TESTS,
         ],
     );
     finish(ok)
@@ -644,6 +651,7 @@ static TESTS: &[Test] = &[
 ];
 
 fn finish(ok: bool) -> ! {
+    storage::shutdown_flush();
     if ok {
         klog!(Info, Boot, "pornire completă; sistemul este în așteptare");
     }

@@ -18,7 +18,9 @@ use core::sync::atomic::{Ordering, fence};
 use djenner_rt::Handle;
 use djenner_rt::abi::ipc::{MESSAGE_MAX, MessageFlags, PAYLOAD_MAX};
 use djenner_rt::abi::log::LogLevel;
+use djenner_rt::abi::secev::RECORD_SIZE;
 use djenner_rt::abi::store as st;
+use djenner_sec::chain::{self as secchain, Start};
 use djenner_store::chain::{self, Kind};
 use djenner_store::fs::{self, BLOCK, BlockDevice, DevError, FLAG_APPEND_ONLY, Fs, FsError, Probe};
 
@@ -32,6 +34,13 @@ const SYSTEM: &str = "sistem";
 const JOURNAL: &str = "jurnal";
 const JOURNAL_OLD: &str = "jurnal.1";
 const BOOTS: &str = "porniri";
+/// Copia persistentă a jurnalului de securitate (ADR-0012): înregistrări de 160 o.
+const SECURITY: &str = "securitate";
+const SECURITY_OLD: &str = "securitate.1";
+const SECURITY_BROKEN: &str = "securitate.rupt";
+/// Capătul segmentului rotit (32 o): de aici pornește lanțul fișierului curent.
+const SECURITY_START: &str = "securitate.inceput";
+const SECURITY_ROTATE: u64 = 1536 * 1024;
 /// Jurnalul se rotește la această mărime (segmentul vechi rămâne ca `jurnal.1`).
 const JOURNAL_ROTATE: u64 = 1536 * 1024;
 /// Date în lucru (`PUT` în etape) per proces.
@@ -301,7 +310,18 @@ struct Journal {
     state: String,
 }
 
+/// Copia jurnalului de securitate.
+struct SecCopy {
+    head: [u8; 32],
+    seq: u64,
+    records: u64,
+    /// Explicația rupturii găsite la montare (segmentul e în carantină).
+    broken: Option<String>,
+    state: String,
+}
+
 struct Store {
+    sec: SecCopy,
     fs: Option<Fs<Blk>>,
     error: String,
     boot: u64,
@@ -467,6 +487,22 @@ impl Store {
                 };
             }
         }
+        self.sec = Self::verify_security(&mut fs);
+        if let Some(why) = &self.sec.broken {
+            djenner_rt::log_with(
+                LogLevel::Error,
+                &format!("stocare: JURNALUL DE SECURITATE PERSISTENT A FOST MODIFICAT: {why}"),
+            );
+            let _ = fs.delete(SYSTEM, SECURITY_BROKEN, true);
+            let _ = fs.rename(SYSTEM, SECURITY, SECURITY_BROKEN);
+            let _ = fs.delete(SYSTEM, SECURITY_START, true);
+        } else if fs.stat(SYSTEM, SECURITY).map(|s| s.size).unwrap_or(0) > SECURITY_ROTATE {
+            // Rotația, doar între porniri: segmentul nou se leagă de capătul celui vechi.
+            let _ = fs.delete(SYSTEM, SECURITY_OLD, true);
+            if fs.rename(SYSTEM, SECURITY, SECURITY_OLD).is_ok() {
+                let _ = fs.write(SYSTEM, SECURITY_START, &self.sec.head, 0);
+            }
+        }
         let (used, total, files) = fs.usage();
         self.fs = Some(fs);
         self.append_record(Kind::Boot, format!("pornirea nr. {boot}").as_bytes());
@@ -479,6 +515,85 @@ impl Store {
             "stocare: jurnal persistent — {}",
             self.journal.state
         ));
+    }
+
+    /// Verifică copia jurnalului de securitate (lanțul calculat de kernel, ADR-0012).
+    fn verify_security(fs: &mut Fs<Blk>) -> SecCopy {
+        let start = match fs.read(SYSTEM, SECURITY_START) {
+            Ok(b) if b.len() == 32 => {
+                let mut h = [0u8; 32];
+                h.copy_from_slice(&b);
+                h
+            }
+            _ => [0; 32],
+        };
+        let data = match fs.read(SYSTEM, SECURITY) {
+            Ok(b) => b,
+            Err(FsError::NotFound) => Vec::new(),
+            Err(e) => {
+                return SecCopy {
+                    head: [0; 32],
+                    seq: 0,
+                    records: 0,
+                    broken: Some(e.ro()),
+                    state: format!("ilizibil: {}", e.ro()),
+                };
+            }
+        };
+        if data.is_empty() {
+            return SecCopy {
+                head: start,
+                seq: 0,
+                records: 0,
+                broken: None,
+                state: "gol (prima pornire cu jurnal de securitate)".into(),
+            };
+        }
+        match secchain::verify(&data, Start::File(start)) {
+            Ok(v) => SecCopy {
+                head: v.head,
+                seq: v.last.1,
+                records: v.records as u64,
+                broken: None,
+                state: format!(
+                    "lanț verificat: {} înregistrări din {} porniri, goluri declarate {}, capăt {}",
+                    v.records,
+                    v.boots,
+                    v.declared_gaps,
+                    hex(&v.head)
+                ),
+            },
+            Err(b) => {
+                let mut why = String::new();
+                let _ = b.ro(&mut why);
+                SecCopy {
+                    head: [0; 32],
+                    seq: 0,
+                    records: 0,
+                    broken: Some(why.clone()),
+                    state: format!("LANȚ RUPT la montare ({why}); segment pus în carantină"),
+                }
+            }
+        }
+    }
+
+    /// `SEC_APPEND`: lot de la kernel, adăugat doar dacă continuă lanțul.
+    fn sec_append(&mut self, p: &[u8]) -> Result<Vec<u8>, String> {
+        if p.is_empty() || !p.len().is_multiple_of(RECORD_SIZE) {
+            return Err("lot invalid".into());
+        }
+        let v = secchain::verify(p, Start::After(self.sec.head, self.sec.seq)).map_err(|b| {
+            let mut s = String::from("lotul nu continuă lanțul de pe disc: ");
+            let _ = b.ro(&mut s);
+            s
+        })?;
+        let fs = self.fs()?;
+        fs.append(SYSTEM, SECURITY, p, FLAG_APPEND_ONLY)
+            .map_err(|e| e.ro())?;
+        self.sec.head = v.head;
+        self.sec.seq = v.last.1;
+        self.sec.records += v.records as u64;
+        Ok(Vec::new())
     }
 
     /// Adaugă o înregistrare în lanțul jurnalului (cu rotație).
@@ -559,7 +674,13 @@ impl Store {
         self.requests += 1;
         let kernel_only = matches!(
             lbl,
-            st::BIND | st::JOURNAL | st::VERIFY | st::JOURNAL_TAIL | st::LIST_NS
+            st::BIND
+                | st::JOURNAL
+                | st::VERIFY
+                | st::JOURNAL_TAIL
+                | st::LIST_NS
+                | st::SEC_HEAD
+                | st::SEC_APPEND
         );
         if kernel_only && sender != 0 {
             self.denied += 1;
@@ -571,6 +692,19 @@ impl Store {
         }
         match lbl {
             st::STATUS => Ok(self.status().into_bytes()),
+            st::SEC_HEAD => {
+                let mut out = Vec::with_capacity(64);
+                out.extend_from_slice(&self.boot.to_le_bytes());
+                out.extend_from_slice(&self.sec.seq.to_le_bytes());
+                out.extend_from_slice(&self.sec.head);
+                out.extend_from_slice(&self.sec.records.to_le_bytes());
+                out.push(u8::from(self.sec.broken.is_some()));
+                if let Some(w) = &self.sec.broken {
+                    out.extend_from_slice(w.as_bytes());
+                }
+                Ok(out)
+            }
+            st::SEC_APPEND => self.sec_append(p),
             st::BIND => {
                 if p.len() < 5 {
                     return Err("cerere trunchiată".into());
@@ -819,10 +953,8 @@ impl Store {
             }
             Ok(c) => {
                 // `jurnal.rupt` e un segment pus deja în carantină la montare.
-                let (quarantined, live): (Vec<String>, Vec<String>) = c
-                    .corrupt
-                    .into_iter()
-                    .partition(|f| f.ends_with("/jurnal.rupt"));
+                let (quarantined, live): (Vec<String>, Vec<String>) =
+                    c.corrupt.into_iter().partition(|f| f.ends_with(".rupt"));
                 if live.is_empty() {
                     let _ = writeln!(
                         s,
@@ -853,6 +985,29 @@ impl Store {
             Err(e) => {
                 let _ = writeln!(s, "jurnal: INTEGRITATE COMPROMISĂ: {e}");
             }
+        }
+        let now = Self::verify_security(fs);
+        match (&now.broken, now.head == self.sec.head) {
+            (None, true) => {
+                let _ = writeln!(s, "jurnal de securitate: {}", now.state);
+            }
+            (None, false) => {
+                let _ = writeln!(
+                    s,
+                    "jurnal de securitate: lanț valid, dar capătul {} diferă de cel din memorie {} (fișier înlocuit?)",
+                    hex(&now.head),
+                    hex(&self.sec.head)
+                );
+            }
+            (Some(why), _) => {
+                let _ = writeln!(s, "jurnal de securitate: INTEGRITATE COMPROMISĂ: {why}");
+            }
+        }
+        if let Some(why) = &self.sec.broken {
+            let _ = writeln!(
+                s,
+                "jurnal de securitate: la montare s-a găsit o ruptură ({why}); segmentul e în carantină ({SECURITY_BROKEN})"
+            );
         }
         s
     }
@@ -899,13 +1054,15 @@ impl Store {
                 let (used, total, files) = fs.usage();
                 let _ = write!(
                     s,
-                    "stocare: DJFS „{}” montat, {used}/{total} blocuri de 4 KiB ({} KiB folosiți), {files} fișiere, pornirea nr. {}; jurnal persistent: {} înregistrări (seq {}), {}; {} cereri, {} refuzuri, {} agenți legați",
+                    "stocare: DJFS „{}” montat, {used}/{total} blocuri de 4 KiB ({} KiB folosiți), {files} fișiere, pornirea nr. {}; jurnal persistent: {} înregistrări (seq {}), {}; jurnal de securitate pe disc: {} înregistrări, {}; {} cereri, {} refuzuri, {} agenți legați",
                     fs.label(),
                     used * 4,
                     self.boot,
                     self.journal.records,
                     self.journal.seq,
                     self.journal.state,
+                    self.sec.records,
+                    self.sec.state,
                     self.requests,
                     self.denied,
                     self.binds.len()
@@ -926,6 +1083,13 @@ fn main() -> i64 {
     }
     djenner_rt::log("serviciul stocare a pornit (proces în inelul 3)");
     let mut s = Store {
+        sec: SecCopy {
+            head: [0; 32],
+            seq: 0,
+            records: 0,
+            broken: None,
+            state: "inactiv".into(),
+        },
         fs: None,
         error: "discul nu a fost inițializat".into(),
         boot: 0,

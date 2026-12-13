@@ -140,8 +140,70 @@ pub fn lost() -> u64 {
 fn journal_thread() {
     loop {
         flush();
+        flush_security();
         scheduler::sleep_until(time::uptime_ns() + PERIOD_NS);
     }
+}
+
+/// Predă serviciului `stocare` înregistrările noi ale jurnalului de securitate (loturi de 25,
+/// cu confirmare: `stocare` le acceptă doar dacă continuă lanțul de pe disc).
+pub fn flush_security() -> usize {
+    let Some(cap) = *CLIENT.lock() else { return 0 };
+    let mut total = 0;
+    for _ in 0..64 {
+        let Some((batch, last)) = crate::secjournal::disk_batch(25) else {
+            break;
+        };
+        let mut reply = [0u8; 256];
+        match crate::ipc::call_kernel(cap, store::SEC_APPEND, &batch, &mut reply, 5_000_000_000) {
+            Ok(h) if h.flags.contains(djenner_abi::ipc::MessageFlags::ERROR) => {
+                let n = (h.payload_len as usize).min(reply.len());
+                crate::secjournal::disk_failed(&String::from_utf8_lossy(&reply[..n]));
+                break;
+            }
+            Ok(_) => {
+                crate::secjournal::persisted(last);
+                total += batch.len() / djenner_abi::secev::RECORD_SIZE;
+            }
+            // Coadă plină sau serviciu ocupat: reîncercăm la următoarea trecere.
+            Err(_) => break,
+        }
+    }
+    total
+}
+
+/// La oprire: jurnalele ajung pe disc, apoi sigiliul final „oprire” (martorul extern de pe
+/// serial) e scris după ce înregistrarea sigilată a fost persistată. O copie de pe disc
+/// trunchiată după aceea nu mai conține înregistrarea sigilată (`scripts/djfs-sec.py`).
+pub fn shutdown_flush() {
+    if !available() {
+        return;
+    }
+    flush();
+    flush_security();
+    let (_, seq, _) = crate::secjournal::checkpoint();
+    if crate::secjournal::stats().3 >= seq {
+        crate::secjournal::seal("oprire");
+        // Înregistrarea „sigiliu” a sigiliului final ajunge și ea pe disc.
+        flush_security();
+    }
+}
+
+/// Pornește jurnalul de securitate, legat de capătul copiei de pe disc (`SEC_HEAD`); fără
+/// disc, lanțul începe de la zero și trăiește doar în memorie (și în sigiliile de pe serial).
+pub fn security_init() {
+    if available()
+        && let Ok(b) = call(store::SEC_HEAD, &[])
+        && b.len() >= 57
+    {
+        let u64_at = |o: usize| u64::from_le_bytes(b[o..o + 8].try_into().unwrap_or([0; 8]));
+        let mut head = [0u8; 32];
+        head.copy_from_slice(&b[16..48]);
+        let broken = (b[56] == 1).then(|| String::from_utf8_lossy(&b[57..]).into_owned());
+        crate::secjournal::init(u64_at(0), head, u64_at(8), true, broken.as_deref());
+        return;
+    }
+    crate::secjournal::init(0, [0; 32], 0, false, None);
 }
 
 /// Așteaptă ca serviciul să termine montarea discului (răspunde după `start()`): testele

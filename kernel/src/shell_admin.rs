@@ -1487,3 +1487,148 @@ pub fn net_connections() -> Result<(), String> {
     }
     Ok(())
 }
+
+// ---------------------------------------------------------------------------
+// securitate (ADR-0012): jurnalul structurat, sigilii, carantina
+
+/// `jurnal securitate [n]`: ultimele evenimente de securitate din memorie.
+pub fn sec_journal(arg: &str) -> Result<(), String> {
+    use djenner_abi::secev::{SecRecord, Severity};
+    let arg = arg.trim();
+    let n = if arg.is_empty() {
+        20
+    } else {
+        parse_id(arg, "jurnal securitate [număr]")?.min(200) as usize
+    };
+    let (_, seq, _) = crate::secjournal::checkpoint();
+    let recs = crate::secjournal::read(seq.saturating_sub(n as u64), n);
+    say!(
+        console::CYAN,
+        "  {:>6} {:>10} {:<8} {:<22} {:>5} {:>5}  TEXT\n",
+        "SEQ",
+        "TIMP (s)",
+        "RISC",
+        "TIP",
+        "PID",
+        "MAND."
+    );
+    for b in &recs {
+        let Ok(r) = SecRecord::decode(b) else {
+            say!(console::RED, "  înregistrare invalidă\n");
+            continue;
+        };
+        let color = match r.severity {
+            Severity::High | Severity::Critical => console::RED,
+            Severity::Medium => console::YELLOW,
+            _ => console::WHITE,
+        };
+        say!(
+            color,
+            "  {:>6} {:>10} {:<8} {:<22} {:>5} {:>5}  {}{}\n",
+            r.seq,
+            r.time_ns / 1_000_000_000,
+            r.severity.name_ro(),
+            r.kind.name_ro(),
+            r.pid,
+            r.mandate,
+            if r.source == djenner_abi::secev::Source::Service {
+                alloc::format!("[serviciul #{}] ", r.args[3])
+            } else {
+                String::new()
+            },
+            r.text()
+        );
+    }
+    let (emitted, suppressed, mem, disk) = crate::secjournal::stats();
+    say!(
+        console::GRAY,
+        "  emise {emitted}, limitate {suppressed}, în memorie {mem}, pe disc până la seq {disk}\n"
+    );
+    Ok(())
+}
+
+/// `verifica jurnal`: lanțul din memorie, copia de pe disc și sigiliul curent.
+pub fn sec_verify() -> Result<(), String> {
+    match crate::secjournal::verify_memory() {
+        Ok((n, seq)) => say!(
+            console::GREEN,
+            "  memorie: lanț valid ({n} înregistrări păstrate, ultimul seq {seq})\n"
+        ),
+        Err(e) => say!(console::RED, "  memorie: INTEGRITATE COMPROMISĂ: {e}\n"),
+    }
+    if crate::storage::available() {
+        crate::storage::flush_security();
+        let text = storage_call(djenner_abi::store::VERIFY, &[])?;
+        for l in text
+            .lines()
+            .filter(|l| l.starts_with("jurnal de securitate"))
+        {
+            let c = if l.contains("COMPROMIS") || l.contains("ruptură") {
+                console::RED
+            } else {
+                console::GREEN
+            };
+            say!(c, "  disc: {l}\n");
+        }
+    } else {
+        say!(
+            console::YELLOW,
+            "  disc: niciun disc — jurnalul trăiește doar în memorie\n"
+        );
+    }
+    let (boot, seq, head) = crate::secjournal::checkpoint();
+    say!(
+        console::WHITE,
+        "  sigiliu: pornire={boot} seq={seq} hash={}\n  (comparați cu ultima linie SIGILIU de pe serial: martorul extern)\n",
+        crate::secjournal::full(&head)
+    );
+    Ok(())
+}
+
+/// `sigiliu`: sigiliu nou, scris pe serial.
+pub fn sec_seal() -> Result<(), String> {
+    let (boot, seq, head) = crate::secjournal::seal("cerut din consolă");
+    say!(
+        console::GREEN,
+        "  SIGILIU pornire={boot} seq={seq} hash={}\n",
+        crate::secjournal::full(&head)
+    );
+    Ok(())
+}
+
+/// `carantina <PID>`: suspendare reversibilă, direct din kernel (fără aparare).
+pub fn quarantine(arg: &str) -> Result<(), String> {
+    if arg.trim().is_empty() {
+        let l = crate::contain::list();
+        if l.is_empty() {
+            say!(console::WHITE, "  niciun proces în carantină\n");
+        }
+        for (pid, inc) in l {
+            say!(
+                console::YELLOW,
+                "  {pid} „{}” — {}\n",
+                crate::process::name_of(pid).unwrap_or("?"),
+                if inc == 0 {
+                    String::from("din consolă")
+                } else {
+                    alloc::format!("incidentul {inc}")
+                }
+            );
+        }
+        return Ok(());
+    }
+    let pid = parse_id(arg, "carantina <PID>")?;
+    crate::contain::quarantine(0, pid, 0).map_err(|e| match e {
+        djenner_abi::error::ErrorCode::PermissionDenied => {
+            "ținta e protejată (serviciu de sistem sau fir al kernelului); doar agenții pot fi puși în carantină".to_string()
+        }
+        djenner_abi::error::ErrorCode::NotFound => "procesul nu rulează".to_string(),
+        e => e.description_ro().to_string(),
+    })
+}
+
+/// `elibereaza <PID>`.
+pub fn release(arg: &str) -> Result<(), String> {
+    let pid = parse_id(arg, "elibereaza <PID>")?;
+    crate::contain::release(0, pid).map_err(|_| "procesul nu este în carantină".to_string())
+}

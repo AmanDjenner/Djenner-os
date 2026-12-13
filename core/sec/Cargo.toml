@@ -1,0 +1,11 @@
+[package]
+name = "djenner-sec"
+description = "Fundația Cyber Defense Engine (ADR-0012): lanțul jurnalului de securitate, detectoarele deterministe, incidentele și politica de răspuns; no_std + alloc, testate pe host."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+djenner-abi = { path = "../abi" }
+sha2 = { version = "0.10", default-features = false, features = ["force-soft"] }

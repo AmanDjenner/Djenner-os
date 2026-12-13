@@ -86,11 +86,26 @@ pub enum Syscall {
     /// retur în `rax` = 0, `rdx`: adresa virtuală; adresa fizică e scrisă la `phys_ptr`
     /// dacă `rsi` ≠ 0.
     DmaAlloc = 0x83,
+    /// Jurnalul de securitate (ADR-0012): `(cap AuditLog READ, după_seq, buf, len)` →
+    /// numărul de înregistrări de 160 o copiate (cele cu `seq > după_seq`, din memorie).
+    SecRead = 0x84,
+    /// `(cap AuditLog READ, handle canal SEND)`: kernelul anunță pe canal înregistrările noi
+    /// (mesaj `SEC_NOTIFY` cu ultimul `seq`, fără blocare, cel mult unul în așteptare).
+    SecSubscribe = 0x85,
+    /// `(cap AuditLog APPEND, buf, len)`: o constatare (`secev::APPEND_HEADER` + text);
+    /// sursa și autorul le pune kernelul. Întoarce `seq`.
+    SecAppend = 0x86,
+    /// `(cap AuditLog READ, out)`: sigiliul curent (`secev::CHECKPOINT_SIZE` octeți).
+    SecCheckpoint = 0x87,
+    /// `(cap Containment, pid, acțiune, incident)`: izolare reversibilă (`contain`).
+    Contain = 0x88,
+    /// `(cap Containment, pid)`: eliberarea din carantină.
+    ContainRelease = 0x89,
 }
 
 impl Syscall {
     /// Toate syscall-urile definite.
-    pub const ALL: [Syscall; 24] = [
+    pub const ALL: [Syscall; 30] = [
         Self::Log,
         Self::Yield,
         Self::Exit,
@@ -115,6 +130,12 @@ impl Syscall {
         Self::DeviceConfigRead,
         Self::DeviceMap,
         Self::DmaAlloc,
+        Self::SecRead,
+        Self::SecSubscribe,
+        Self::SecAppend,
+        Self::SecCheckpoint,
+        Self::Contain,
+        Self::ContainRelease,
     ];
 
     /// Numărul stabil al syscall-ului.
@@ -150,6 +171,12 @@ impl Syscall {
             0x81 => Self::DeviceConfigRead,
             0x82 => Self::DeviceMap,
             0x83 => Self::DmaAlloc,
+            0x84 => Self::SecRead,
+            0x85 => Self::SecSubscribe,
+            0x86 => Self::SecAppend,
+            0x87 => Self::SecCheckpoint,
+            0x88 => Self::Contain,
+            0x89 => Self::ContainRelease,
             _ => return None,
         })
     }
@@ -181,7 +208,9 @@ mod tests {
             0x52,
             0x61,
             0x7f,
-            0x84,
+            // 0x84–0x89 sunt alocate din v0.5 (ADR-0012); `ProcInspect` (0x8A) nu e implementat.
+            0x8a,
+            0x8b,
             u64::MAX,
         ] {
             assert_eq!(Syscall::from_number(n), None);
