@@ -16,6 +16,8 @@ Doar ce a fost verificat apare ca „gata”. Detaliile testelor: docs/TESTING.m
 * MEM-03 măsura heap-ul kernelului cu preempțiune activă: serviciile `retea`/`ai`, pornite
   în paralel, alocau între cele două citiri (eșec intermitent observat o dată la IMG-01).
 * `agent_lucrator` acceptă și formulări libere ale sarcinii de memorie („256 KiB de memorie”).
+* `agent_ai` semnalează („ATENȚIE (verificare runtime)”) textul modelului care pretinde acțiuni
+  neexecutate — observat în VM: modelul imita formatul istoricului.
 
 ### Neimplementat
 * Streaming al răspunsurilor; persistența memoriei; colaborare între agenți AI egali.

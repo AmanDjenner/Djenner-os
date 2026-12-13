@@ -570,7 +570,55 @@ impl Agent {
             r,
             "\nRaportul modelului (text generat, nu acțiuni): {model_report}"
         );
+        r.push_str(&self.claims_warning(model_report));
         r
+    }
+
+    /// Acțiunile pe care textul modelului le pretinde (numele acțiunii + „execut”/„realizat”/
+    /// „delegat”) fără ca ele să apară executate în memoria runtime-ului.
+    fn claims_warning(&self, text: &str) -> String {
+        let t = text.to_lowercase();
+        let claims_done = [
+            "execut",
+            "realizat",
+            "delegat",
+            "alocat",
+            "verificat",
+            "făcut",
+        ]
+        .iter()
+        .any(|w| t.contains(w));
+        if !claims_done {
+            return String::new();
+        }
+        let mut false_claims = Vec::new();
+        for (a, _) in ai::ACTIONS {
+            // `mandat` (citire, cuvânt omniprezent) și `gata` nu sunt verificate.
+            if a == "gata" || a == "mandat" || !t.contains(a) {
+                continue;
+            }
+            // O sub-sarcină delegată și executată de sub-agent contează ca făcută.
+            let done = self.memory.episodes.iter().any(|e| {
+                e.outcome == Outcome::Done
+                    && (e.action == a || (e.action == "delega" && e.argument.contains(a)))
+            });
+            if !done {
+                false_claims.push(a);
+            }
+        }
+        if false_claims.is_empty() {
+            return String::new();
+        }
+        djenner_rt::logf!(
+            "{}: textul modelului pretinde acțiuni neexecutate: {}",
+            self.pid_hint,
+            false_claims.join(", ")
+        );
+        format!(
+            "\nATENȚIE (verificare runtime): textul modelului menționează ca făcute acțiuni care \
+             NU apar în istoricul real: {}. Doar istoricul arată ce s-a executat.",
+            false_claims.join(", ")
+        )
     }
 
     fn blocked(&mut self, why: &str) {
@@ -656,7 +704,10 @@ impl Agent {
         }
         let conv = self.chat_conv;
         match self.ask(conv, 220, ai::MODE_TEXT, text) {
-            Ok(r) => format!("[model] {r}"),
+            Ok(r) => {
+                let warning = self.claims_warning(&r);
+                format!("[model] {r}{warning}")
+            }
             Err(e) => format!("Nu pot vorbi cu modelul: {e}"),
         }
     }

@@ -45,6 +45,14 @@ modelul nu poate genera un pas în afara ei.
   memoria runtime-ului, cu rezultatul întors de kernel — și „Raportul modelului (text generat,
   nu acțiuni)”.
 * În conversația liberă (`vorbeste`), răspunsul apare cu prefixul `[model]`.
+* **Verificarea afirmațiilor**: dacă textul modelului (în conversație sau în raport) pretinde
+  ca făcută o acțiune (`delega`, `ping`, `dns`, `memorie`, `jurnal`, `stare_sistem`,
+  `opreste_subagent`) care nu apare executată în memoria runtime-ului, se adaugă
+  „ATENȚIE (verificare runtime): …” și o linie în jurnal. Observat real: modelul de 3B a scris
+  „[delega „ping google.ro” → executată …]” imitând formatul istoricului, fără nicio acțiune.
+  Verificarea e euristică (după cuvinte); sursa de adevăr rămâne `istoric`.
+
+![delegare DACP și afirmație falsă semnalată](img/djenner-dacp.png)
 * `istoric <PID>` arată episoadele reale și faptele verificate.
 
 ## Memoria agentului (fundația „Local Learning Engine”)
