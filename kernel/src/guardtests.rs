@@ -1,5 +1,5 @@
 //! Testele v0.5 pentru P3 (ADR-0016 §5; docs/security/TEST_PLAN.md): izolarea de rețea per
-//! proces aplicată de kernel (NET-01), limitele de resurse (LIM-01) și detecția
+//! proces aplicată de kernel (NISO-01), limitele de resurse (LIM-01) și detecția
 //! comportamentală pe profiluri cu răspuns automat (BEH-01). Toate țintele de rețea sunt în
 //! laboratorul izolat al mașinii virtuale (ecoul 10.0.2.101); simulatorul este `agent_retea`.
 
@@ -127,7 +127,7 @@ fn need_network() -> Result<(), &'static str> {
 
 pub static TESTS: &[Test] = &[
     Test {
-        id: "NET-01",
+        id: "NISO-01",
         name: "izolarea de rețea per proces de către kernel: conexiunile noi și cererile AI blocate, conexiunile deschise închise, procesul rulează; ținte protejate refuzate; identitate, termen, eliberare controlată",
         run: |_| {
             need_network()?;
@@ -183,7 +183,7 @@ pub static TESTS: &[Test] = &[
                 klog!(
                     Error,
                     Security,
-                    "NET-01: blocate {blocked}, permise după izolare {after}, închise {closed}, refuz văzut de agent {refused}, rulează {running}"
+                    "NISO-01: blocate {blocked}, permise după izolare {after}, închise {closed}, refuz văzut de agent {refused}, rulează {running}"
                 );
                 stop(m);
                 return Err("izolarea de rețea nu a fost aplicată complet");
@@ -240,7 +240,7 @@ pub static TESTS: &[Test] = &[
             klog!(
                 Info,
                 Security,
-                "NET-01: {blocked} cereri blocate de kernel în 800 ms, {closed} conexiuni deschise închise de retea, 0 permise; 4 ținte protejate refuzate; identitate, termen implicit (aparare), expirare, reînnoire refuzată, eliberare manuală"
+                "NISO-01: {blocked} cereri blocate de kernel în 800 ms, {closed} conexiuni deschise închise de retea, 0 permise; 4 ținte protejate refuzate; identitate, termen implicit (aparare), expirare, reînnoire refuzată, eliberare manuală"
             );
             Ok(())
         },

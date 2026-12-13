@@ -69,9 +69,16 @@ dacă agentul nu mai face niciun syscall.
 | `aparare opreste` / `aparare porneste` | oprește CDE (fără repornire automată) / îl pornește din nou |
 | `incidente` | incidentele: risc, stare, subiect, detectoare, recomandare și dacă s-a aplicat |
 | `incident <ID>` | faptele, dovezile (numerele din jurnalul de securitate), acțiunile |
-| `incident <ID> inchide` / `incident <ID> fals` | închiderea: confirmat / fals pozitiv |
+| `incident <ID> inchide` / `incident <ID> fals` | închiderea: confirmat / fals pozitiv (păstrată în registrul persistent) |
+| `incident P<pornire>-<cheie> [inchide\|fals]` | un incident al unei porniri anterioare, din registrul persistent |
+| `aparare prag <nume> <valoare>` / `aparare prag implicit` | pragurile detecției comportamentale: `fereastra` (ms), `factor` (%), `operatii`, `conexiuni`, `ai`, `destinatii`, `ferestre`, `invatare` |
+| `izoleaza <PID> [minute]` / `elibereaza retea <PID>` | izolarea de rețea a unui agent (kernelul refuză conexiunile noi și cererile AI, închide conexiunile deschise; procesul rulează); implicit 10 min |
+| `limiteaza <PID> cpu\|memorie\|procese\|conexiuni\|ai <n> …` / `limiteaza <PID> sterge` | limite aplicate de kernel: procesor %, MiB, procese copil, conexiuni/min, cereri AI/min |
+| `restrictii` | izolările de rețea și limitele active |
+| `ai dezactiveaza` / `ai activeaza` | modul fără model: cererile AI refuzate explicit; detecția și răspunsul deterministe continuă |
 
-`aparare` doar recomandă sau, dacă administratorul permite, pune în carantină. Oprirea unui
+`aparare` doar recomandă sau, dacă administratorul permite, pune în carantină (10 min, apoi
+expiră) și izolează de rețea la conexiuni neobișnuite (D17). Oprirea unui
 mandat rămâne comanda `opreste <ID>`; ea, `pauza` și carantina din consolă nu depind de
 `aparare` (cererile către el au un termen de 2 s, ca un serviciu blocat să nu blocheze consola).
 

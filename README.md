@@ -4,6 +4,12 @@ Sistem de operare nou, independent de Linux și Windows, proiectat pentru inteli
 microkernel propriu în Rust pentru x86-64, securitate prin capabilități și AI ca serviciu de
 sistem controlat (fără GPU obligatoriu), administrat în limba română.
 
+> **v0.5 (în verificare pentru release, neetichetat):** registrul agenților, managerul de
+> resurse, gateway-ul AI și fundația Cyber Defense Engine (jurnal de securitate în kernel,
+> detecție deterministă și pe profiluri, incidente persistente, carantină cu expirare, izolare
+> de rețea și limite de resurse aplicate de kernel, mod fără model). 104 teste QEMU trec; testat
+> doar în QEMU, nu pe hardware real. Vezi [docs/security/](docs/security/README.md).
+>
 > **Stare: v0.4.0 verificat în QEMU** (69 de teste interne, persistență după repornire,
 > imagine ISO): stocare persistentă (disc virtio, sistem de fișiere DJFS, jurnal cu lanț
 > SHA-256), memoria agenților păstrată între porniri, abstracția de calcul AI (CPU obligatoriu;
@@ -47,7 +53,7 @@ sistem controlat (fără GPU obligatoriu), administrat în limba română.
 | [docs/AI_RUNTIME.md](docs/AI_RUNTIME.md) | Serviciul AI, modelul local (llama.cpp), runtime-ul de agent, instalarea pe Windows |
 | [docs/AGENT_COMMUNICATION.md](docs/AGENT_COMMUNICATION.md) | Conversația cu agenții, serviciul `ai`, DACP |
 | [docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md) | Ce nu poate face un agent AI și ce îl împiedică |
-| [docs/security/](docs/security/README.md) | Cyber Defense Engine — **proiectare** (ADR-0012), neimplementat; constatările G1–G10 și starea lor |
+| [docs/security/](docs/security/README.md) | Cyber Defense Engine (ADR-0012): starea pe componente (implementat / testat / neimplementat), constatările G1–G10 |
 | [docs/AUTONOMY.md](docs/AUTONOMY.md) | Mod Standard / Mod Autonom: mandate, domenii protejate, oprire de urgență |
 
 ## Pornire rapidă

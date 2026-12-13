@@ -110,8 +110,13 @@ Numele `ai` rămâne (compatibilitate ADR-0011/0015: `CHAT`, `SYSTEM`, `CLOSE`, 
   oprire/pornire de către administrator, cereri cu termen de 2 s.
 * La pornire, `aparare` reconstruiește incidentele din jurnalul din memorie; evenimentele până
   la ultimul `ServiceDown` emis de kernel nu declanșează acțiuni și nu sunt rescrise.
-  **Limită**: închiderile incidentelor nu se păstrează după repornire; incidentele nu sunt
-  persistente pe disc.
+  **Limită (etapa E)**: închiderile incidentelor nu se păstrau după repornire.
+
+**Implementare (v0.5/F)** — rezolvă limita de mai sus și adaugă: registrul persistent al
+incidentelor (P1), expirarea carantinei (P2), izolarea de rețea și limitele aplicate de kernel
+(`kernel/src/guard.rs`, acțiunea `Contain` 3 = izolare de rețea, P3), evenimentele pierdute
+declarate (P4) și modul fără model (`compute::DISABLE`). Teste: INC-01..04, QUA-01..03,
+NISO-01, LIM-01, BEH-01, LOSS-01/02, NOAI-01 (QEMU).
 
 ## Consecințe
 * Două servicii noi în TCB-ul planului de control (`registru`, `resurse`); niciunul nu are

@@ -13,6 +13,23 @@ La v0.4 (stocare persistentă + abstracția de calcul): **69 de teste T3** trec 
 
 La v0.5 (în lucru): pe host ABI 60, `djenner-sec` 12, `djenner-compute` 15 (`Pool`: admisie după RAM/CPU, încărcare relativă, GPU preferat → CPU, GPU obligatoriu → refuz, nod căzut și recuperat, noduri adăugate/eliminate). Observație: într-o rulare IMG-01 [cd], INT-01 a măsurat 34 de tick-uri în 500 ms (emulare TCG sub încărcarea host-ului); două rulări repetate imediat au trecut (50 de tick-uri). Testul nu a fost relaxat. La etapa D, INT-01 a eșuat încă o dată, într-o rulare QEMU completă făcută când host-ul avea ~1–2 GiB RAM liber; următoarele patru rulări (QEMU ×2, IMG-01 cd și disc-brut, PER-01 cu două porniri) au trecut. Testul nu a fost relaxat. Etapa D: QEMU 87/87. Etapa E: QEMU 91/91 (de trei ori la rând cu codul final), IMG-01 cd și disc-brut, PER-01.
 
+Etapa F (P1–P4, modul fără model): pe host ABI 60, `djenner-sec` 22 (cu registrul incidentelor și profilurile), `djenner-compute` 15, `djenner-store` 13, `djenner-mm` 9, `djenner-elf` 5. QEMU 104 teste. Rezultatele rulărilor de release sunt în secțiunea „Release v0.5.0” de mai jos.
+
+### Testele noi din v0.5 (QEMU)
+| ID | Ce verifică | Stare |
+|---|---|---|
+| SEC-01..07 | Jurnalul de securitate: lanț, sigilii, rafale agregate, copie pe disc, `Containment` | **trec** |
+| REG-01..03, RES-01..03 | Registrul agenților, managerul de resurse | **trec** |
+| GW-01..05 | Gateway AI: agenți simultani, flux, ocolire refuzată, termen | **trec** (model real) |
+| CDE-01, ATK-01, SEC-E01, SEC-E02 | `aparare`: detecție, simulator de atac, repornire, politica | **trec** |
+| INC-01..04 | Incidente persistente, închideri păstrate, corupere, atacuri asupra registrului | **trec** (INC-02 doar la a doua pornire, PER-01) |
+| QUA-01..03 | Expirarea carantinei, nereînnoire, identitate | **trec** |
+| LOSS-01, LOSS-02 | Evenimente pierdute numărate și declarate, oprirea de urgență sub rafală | **trec** |
+| NISO-01 | Izolarea de rețea per proces (kernel), ținte protejate, termen, eliberare | **trec** |
+| LIM-01 | Limitele de procesor, memorie, procese, conexiuni/min, cereri AI/min | **trec** |
+| BEH-01 | Profil învățat, fără alarme false pentru comportamentul normal, rafală → D17 + izolare automată | **trec** |
+| NOAI-01 | Modul fără model: refuz explicit, detecție fără AI, răspuns real după reactivare | **trec** |
+
 ## Testele în QEMU (T3)
 * Kernelul compilat cu feature-ul `qemu-test` rulează testele interne și scrie pe portul de
   I/O `0xF4` (dispozitivul `isa-debug-exit`): `0x10` = succes, `0x11` = eșec.

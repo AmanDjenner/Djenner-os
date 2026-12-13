@@ -90,6 +90,54 @@ Doar ce a fost verificat apare ca „gata”. Detaliile testelor: docs/TESTING.m
   persistente); evenimentele ieșite din inelul de 4096 înainte de analiză sunt doar numărate;
   carantina nu expiră automat (proiectul cere 10 min, neimplementat); doar detectoarele cu
   surse de evenimente (D1, D2, D4, D5, D9–D12, D15); fără linii de bază și fără analiza AI.
+  (Starea de la etapa E, păstrată; limitările marcate mai sus sunt tratate în etapa F.)
+### Etapa F: finalizare și întărirea apărării cibernetice (P1–P4, modul fără model)
+* **P2 — expirarea carantinei:** carantina automată expiră după 10 min (timp al kernelului,
+  verificat de `sec-paznic`); `aparare` nu o reînnoiește pentru același incident; eliberarea
+  verifică identitatea procesului (PID + momentul creării), deci un PID refolosit nu e eliberat
+  greșit. Teste QUA-01..03.
+* **P4 — evenimentele pierdute:** cursorul de analiză al `aparare` în inelul jurnalului;
+  evenimentele ieșite din inel înainte de analiză sunt numărate și declarate printr-o
+  înregistrare `AnalysisGap` (de la, până la, câte, câte critice); cele critice au prioritate
+  (păstrate separat). Copia pe disc declară golurile cumulat, sub același lacăt, și verificatorul
+  (`chain.rs`, `djfs-sec.py`) le acceptă doar declarate. La oprire, copia pe disc e adusă la zi
+  (≤ 30 s). Teste LOSS-01 (926 pierdute = 926 numărate; oprirea de urgență 5–7 ms sub
+  rafală), LOSS-02.
+* **P1 — incidente persistente:** registrul `serviciu/aparare/incidente` (înregistrări de 160 o,
+  lanț SHA-256: deschis / confirmat / fals pozitiv, cu rezumatul dovezilor); `aparare` îl
+  încarcă la pornire, păstrează închiderile după repornirea serviciului și a sistemului,
+  arată incidentele pornirilor anterioare (`P<pornire>-<cheie>`); coada ruptă e tăiată,
+  coruperea → copie `incidente.corupt.<pornire>.<ms>` și incident „ridicat”; compactare la 2048
+  înregistrări. Spațiul `serviciu/aparare` e legat de PID-ul serviciului de kernel (nu de
+  agenți). Simulatorul `atac_incidente`. Teste INC-01..04; PER-01 verifică a doua pornire.
+* **P3 — detecție extinsă și izolare de rețea:**
+  * `core/sec/profile`: D16 (abatere de la profil: operații, cereri AI) și D17 (conexiuni
+    neobișnuite: ritm, destinații noi); profil pe tip de agent și pe proces, învățat doar din
+    ferestrele normale; abaterea cerută pe ferestre consecutive (mai puține alarme false);
+    praguri configurabile (`aparare prag …`), reținute de kernel. Regulile cu prag fix rămân;
+    AI nu este detector.
+  * Kernel (`guard`): izolarea de rețea per proces — cererile IPC ale agentului către
+    serviciile „rețea locală” (`retea`, `ai`) refuzate (`NetBlocked`), conexiunile deschise
+    închise de `retea` (`DROP_OWNER`, doar kernelul); procesul continuă să ruleze; termen
+    implicit 10 min, eliberare din consolă, identitate verificată; serviciile, `aparare` și
+    firele kernelului (consola) nu pot fi izolate. Cu răspunsul automat activ, D17 → izolare.
+  * Limitele aplicate de kernel (doar din consolă): procesor (buget de tick-uri pe 200 ms, în
+    planificator), memorie (cota coborâtă), procese copil, conexiuni noi/min, cereri AI/min;
+    depășirile refuzate și scrise în jurnal (`QuotaHit`). Evenimente noi: `NetConnect`,
+    `AiRequest`.
+  * Simulator `agent_retea` (doar ecoul 10.0.2.101 din laboratorul VM). Teste NISO-01,
+    LIM-01, BEH-01.
+* **Modul fără model:** `ai dezactiveaza|activeaza`; gateway-ul refuză explicit cererile
+  („AI dezactivat de administrator … niciun răspuns simulat”) și nu mai contactează modelul;
+  detecția și răspunsul nu depind de el. Model indisponibil → eroare clară (AI-04, AI-05).
+  Test NOAI-01.
+* Corecturi găsite de teste: golurile copiei pe disc între loturi (PER-01); `aparare` fără
+  memorie după reluarea unui flux mare (citire în flux); numărul pornirii citit înainte de
+  inițializarea jurnalului; precondiția GW-05 (cerere prea scurtă) — aserțiunile neschimbate.
+* Limitări: izolarea de rețea acoperă drumul prin serviciile `retea`/`ai` (singurul drum spre
+  rețea în DJENNER); limita de procesor are granularitatea unui tick (10 ms); D16 nu are un
+  test QEMU separat (doar pe host); profilurile nu sunt persistente; lanțul jurnalului nu are
+  cheie (HMAC); fără IOMMU; netestat pe hardware real.
 
 ## v0.4.0 — 2026-12-13 (verificat în QEMU: 69 de teste T3, PER-01, IMG-01)
 ### Etapa A: stocare persistentă (ADR-0013, ADR-0014)

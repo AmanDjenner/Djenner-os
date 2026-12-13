@@ -117,6 +117,11 @@ persistent; API și dashboard Next.js.
 Mandate (Mod Standard / Mod Autonom) gestionate din dashboard, jurnal live al acțiunilor agenților,
 butonul de oprire de urgență (pauză / oprire / revenire), rapoarte de blocaj în română.
 
+**Stare (2026-12-13):** în verificare pentru release, neetichetat. Gata și testate în QEMU:
+registrul agenților, managerul de resurse, gateway-ul AI, fundația CDE (ADR-0012, ADR-0016),
+P1–P4, modul fără model. Neîndeplinite din formularea de mai sus: Planning Engine, API și
+dashboard Next.js pentru mandate, revenirea (rollback).
+
 ## v1.0 — Hardware real
 Pornire pe x86-64 fizic (după validarea completă în QEMU și **doar cu aprobare**), SMP,
 stabilitate și actualizări. Ulterior: cloud AI distribuit.

@@ -4,6 +4,10 @@
   fundației — jurnal, magistrala de evenimente, monitorizare, detecție deterministă, incidente,
   pregătirea izolării). Etapele D–F (analiza AI, intel, criminalistică, agenți de securitate)
   rămân **propuse**. Proiectare inițială: 2026-12-13.
+* Implementare v0.5 (testată doar în QEMU): jurnalul în kernel, `aparare` cu detectoare
+  deterministe și profiluri (D16/D17), incidente persistente, carantina cu expirare, izolarea de
+  rețea și limitele de resurse aplicate de kernel, evenimentele pierdute declarate, modul fără
+  model. Starea pe componente: [docs/security/README.md](../security/README.md).
 * Documentație: [docs/security/](../security/README.md)
 * Legături: ADR-0002 (capabilități), ADR-0004 (AI în user space), ADR-0007 (mod autonom),
   ADR-0008 (mandate în kernel), ADR-0009 (aprobare, paznic), ADR-0010 (rețea), ADR-0011 (AI, DACP)
@@ -74,3 +78,6 @@ critice, dar îl poate folosi pentru corelare și explicații.
   jurnal — risc rezidual documentat (THREAT_MODEL.md).
 * Numerele de syscall 0x84–0x8A vor fi alocate; testul SYS care tratează 0x84 ca necunoscut
   trebuie actualizat la implementare.
+* (v0.5) Izolarea de rețea și limitele de conexiuni/cereri AI sunt verificate de kernel pe drumul
+  IPC (`guard::check_send`), doar pentru procesele cu mandat și doar spre serviciile din
+  domeniul „rețea locală”; cost măsurat indirect (suita QEMU neschimbată ca durată).
