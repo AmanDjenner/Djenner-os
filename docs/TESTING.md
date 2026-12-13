@@ -11,6 +11,8 @@
 
 La v0.4 (stocare persistentă + abstracția de calcul): **69 de teste T3** trec la fiecare pornire în QEMU (`docker compose run --rm qemu`), IMG-01 le rulează și din ISO (CD și disc brut, fiecare cu discul lui de date), iar PER-01 (`scripts/persist-test.sh`) le rulează de două ori pe același disc. Pe host: ABI 51/51, `djenner-store` 13/13, `djenner-compute` 9/9.
 
+La v0.5 (în lucru): pe host ABI 60, `djenner-sec` 12, `djenner-compute` 15 (`Pool`: admisie după RAM/CPU, încărcare relativă, GPU preferat → CPU, GPU obligatoriu → refuz, nod căzut și recuperat, noduri adăugate/eliminate). Observație: într-o rulare IMG-01 [cd], INT-01 a măsurat 34 de tick-uri în 500 ms (emulare TCG sub încărcarea host-ului); două rulări repetate imediat au trecut (50 de tick-uri). Testul nu a fost relaxat.
+
 ## Testele în QEMU (T3)
 * Kernelul compilat cu feature-ul `qemu-test` rulează testele interne și scrie pe portul de
   I/O `0xF4` (dispozitivul `isa-debug-exit`): `0x10` = succes, `0x11` = eșec.
@@ -83,6 +85,9 @@ La v0.4 (stocare persistentă + abstracția de calcul): **69 de teste T3** trec 
 | REG-01 | registrul agenților | `reg_test` sub mandat: `WHOAMI` întoarce identitatea pusă de kernel (PID, mandat, program, spațiu de stocare); `DISCOVER` fără consumul altora; 9 scrieri/citiri neautorizate (înregistrare falsă, stare, oprirea altui agent, consum, gateway fals, `REGISTER`, `LIST`, `GET`) refuzate, în jurnal și în jurnalul de securitate cu autorul pus de kernel; identitatea neschimbată; sub-agent cu mandat delegat: părintele și mandatul părinte corecte; oprirea ajunge în registru | T3 | **trece** |
 | REG-02 | registrul agenților | Consumul (memorie, cuante de procesor) măsurat de kernel ajunge în registru; pauză, reluare, carantină, eliberare, oprire reflectate | T3 | **trece** |
 | REG-03 | registrul agenților | Un agent fără domeniul „agenți” nu se conectează; `registru` oprit forțat e repornit de kernel, agenții activi retrimiși; căderea și repornirea în jurnalul de securitate | T3 | **trece** |
+| RES-01 | managerul de resurse | Nodul local cu capacitățile măsurate (RAM liber după servicii, disc, 1 nucleu, fără GPU/NPU); un mandat de 4096 MiB e refuzat la pornire (din kernel și din consolă) cu cifrele reale, în jurnal și în jurnalul de securitate; trei agenți pe același nod, fiecare cu RAM-ul mandatului rezervat; rezervările eliberate la oprire | T3 | **trece** |
+| RES-02 | managerul de resurse | `noduri adauga` / `noduri elimina`: un nod de inferență GPU declarat apare NEVERIFICAT, cu sloturile date; nume duplicat, nod de agenți la distanță și eliminarea nodului local refuzate — fără nicio schimbare în kernel | T3 | **trece** |
+| RES-03 | managerul de resurse (negativ) | `resurse` e în domeniul protejat „politica de securitate” (niciun mandat nu-l poate conține); tichetele de inferență refuzate oricui în afară de gateway, inclusiv kernelului | T3 | **trece** |
 | CMP-01 | calcul AI | `BACKENDS`: CPU nativ cu nucleele int8 verificate în inelul 3 (autotestul fixat pe host), fără model → „neimplementat”; `openai-compat-http` = CPU la distanță, disponibil, verificat; GPU și NPU „neimplementat”, neverificate | T3 | **trece** |
 | CMP-02 | calcul AI | `INFER` (`AIRequest`/`AIResponse`) cu modelul real: răspuns corect pe CPU; GPU preferat → CPU marcat „fallback”; GPU obligatoriu → refuz explicit („nu se simulează”); cerere invalidă refuzată | T3 | **trece** (model real) |
 | CMP-03 | cloud hibrid | ResourceManager din starea reală: agent pe nodul local, inferență pe nodul `llm`, GPU obligatoriu refuzat, eliminarea nodului replasează sarcinile fără a atinge agentul local | T3 | **trece** |

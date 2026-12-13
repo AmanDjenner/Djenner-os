@@ -152,8 +152,13 @@ const COMMANDS: &[(&str, &str)] = &[
     ("ai model <gazdă> <port>", "adresa serverului de model"),
     (
         "noduri",
-        "nodurile de calcul și plasarea (cloud hibrid, pregătire)",
+        "nodurile de calcul, plasarea, rezervările și încărcarea",
     ),
+    (
+        "noduri adauga <nume> <gazdă> <port> <cpu|gpu|npu> <sloturi>",
+        "nod de inferență nou (neverificat)",
+    ),
+    ("noduri elimina <id>", "scoate un nod (nu cel local)"),
     ("Mandate și agenți", ""),
     ("mandat nou", "creează un mandat (asistent cu întrebări)"),
     ("mandate", "lista mandatelor"),
@@ -467,6 +472,12 @@ pub fn execute(line: &str) -> bool {
             report(admin::ai_model(arg.trim_start_matches("model")))
         }
         "ai" => report(admin::ai_status()),
+        "noduri" if arg.starts_with("adauga") => {
+            report(admin::node_add(arg.trim_start_matches("adauga")))
+        }
+        "noduri" if arg.starts_with("elimina") => {
+            report(admin::node_remove(arg.trim_start_matches("elimina")))
+        }
         "noduri" => report(admin::nodes()),
         "urmareste" => watch(arg),
         "opreste" if arg.starts_with("proces") => {

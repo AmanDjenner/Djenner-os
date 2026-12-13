@@ -223,7 +223,15 @@ pub fn spawn_child(
     }
     klog!(Info, Services, "proces {id} „{pname}” pornit în inelul 3");
     if let Some(m) = mandate_id {
-        // Înainte de prima instrucțiune a agentului: registrul îl cunoaște deja.
+        // Admisia (managerul de resurse), înainte de prima instrucțiune a agentului.
+        if let Err(why) = crate::resources::admit(id, m) {
+            terminate(
+                id,
+                Status::Killed(alloc::format!("resurse insuficiente: {why}")),
+            );
+            return Err(ErrorCode::NoMemory);
+        }
+        // Registrul îl cunoaște înainte să ruleze.
         crate::control::agent_up(id);
         crate::secjournal::event_m(
             djenner_abi::secev::EventKind::ProcSpawn,
@@ -325,6 +333,7 @@ pub fn terminate(id: TaskId, status: Status) {
     let name = name_of(id).unwrap_or("?");
     if m.is_some() {
         crate::control::agent_down(id, &what);
+        crate::resources::release(id);
     }
     if lvl_err || m.is_some() {
         crate::secjournal::event_m(

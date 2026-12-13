@@ -34,6 +34,19 @@ Doar ce a fost verificat apare ca „gata”. Detaliile testelor: docs/TESTING.m
   (repornirea dintr-un alt fir le punea în spațiul greșit); copia pe disc a jurnalului de
   securitate e trimisă de un singur fir odată, cu resincronizare după un răspuns pierdut.
 * Consolă: `registru`.
+### Etapa C: managerul de resurse (ADR-0016 §4)
+* `djenner_compute::resources::Pool` (6 teste noi pe host): noduri cu roluri (agenți /
+  inferență / control+stocare), CPU obligatoriu, GPU/NPU doar raportate, rezervări de agenți
+  (RAM din mandat, 1 unitate CPU), tichete de inferență după încărcarea relativă, GPU
+  preferat → CPU / obligatoriu → refuz, nod căzut scos din rutare și reîncercat.
+* Serviciul `resurse` (inelul 3, domeniu protejat): admisia de la kernel, tichete doar
+  pentru gateway, noduri adăugate/eliminate din consolă (doar de inferență în v0.5,
+  neverificate). Nodul local: RAM liber măsurat după pornirea serviciilor, discul raportat
+  de `stocare`, 1 nucleu; nicio accelerare presupusă.
+* Kernel: admisia înainte de prima instrucțiune a agentului (refuz → pornire oprită, cu
+  motivul exact, în jurnalul de securitate), eliberarea la încheiere; fără `resurse`, doar
+  cotele mandatului (avertizare). Consolă: `noduri adauga`, `noduri elimina`; `noduri`
+  arată și rezervările și încărcarea.
 
 ## v0.4.0 — 2026-12-13 (verificat în QEMU: 69 de teste T3, PER-01, IMG-01)
 ### Etapa A: stocare persistentă (ADR-0013, ADR-0014)

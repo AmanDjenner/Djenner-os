@@ -1181,6 +1181,67 @@ pub fn nodes() -> Result<(), String> {
             Err(e) => say!(console::YELLOW, "  {what:<36} → refuz: {}\n", e.ro()),
         }
     }
+    match crate::resources::nodes() {
+        Ok(t) => {
+            say!(
+                console::CYAN,
+                "  managerul de resurse (rezervări și încărcare reale, ADR-0016):\n"
+            );
+            for l in t.lines() {
+                let c = if l.contains("CĂZUT") || l.contains("NEVERIFICAT") {
+                    console::YELLOW
+                } else {
+                    console::WHITE
+                };
+                say!(c, "  {l}\n");
+            }
+        }
+        Err(e) => say!(console::YELLOW, "  managerul de resurse: {e}\n"),
+    }
+    Ok(())
+}
+
+/// `noduri adauga <nume> <gazdă> <port> <cpu|gpu|npu> <sloturi>`: un nod de inferență nou
+/// (neverificat), fără nicio schimbare în kernel.
+pub fn node_add(arg: &str) -> Result<(), String> {
+    let usage = "folosire: noduri adauga <nume> <gazdă> <port> <cpu|gpu|npu> <sloturi>";
+    let w: Vec<&str> = arg.split_whitespace().collect();
+    let [name, host, port, kind, slots] = w[..] else {
+        return Err(usage.to_string());
+    };
+    let port: u16 = port.parse().map_err(|_| usage.to_string())?;
+    let slots: u16 = slots.parse().map_err(|_| usage.to_string())?;
+    let backend = match kind {
+        "cpu" => 1,
+        "gpu" => 2,
+        "npu" => 3,
+        _ => return Err(usage.to_string()),
+    };
+    let id = crate::resources::add_node(
+        djenner_abi::resource::role::INFERENCE,
+        backend,
+        slots,
+        port,
+        host,
+        name,
+    )?;
+    say!(
+        console::GREEN,
+        "  nodul {id} „{name}” adăugat ({host}:{port}, {kind}, {slots} sloturi)\n"
+    );
+    say!(
+        console::YELLOW,
+        "  identitatea nodului NU este verificată (v0.6): comunicarea cu el nu e considerată securizată\n"
+    );
+    Ok(())
+}
+
+/// `noduri elimina <id>`.
+pub fn node_remove(arg: &str) -> Result<(), String> {
+    let id = parse_id(arg, "noduri elimina <id>")?;
+    let id = u16::try_from(id).map_err(|_| "id invalid".to_string())?;
+    crate::resources::remove_node(id)?;
+    say!(console::GREEN, "  nodul {id} eliminat\n");
     Ok(())
 }
 

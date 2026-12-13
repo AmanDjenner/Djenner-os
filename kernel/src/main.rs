@@ -33,6 +33,8 @@ mod pit;
 mod process;
 mod qemu;
 mod regtests;
+mod resources;
+mod restests;
 mod scheduler;
 mod secjournal;
 mod sectests;
@@ -138,6 +140,14 @@ pub extern "sysv64" fn kernel_entry(info: *const BootInfo) -> ! {
     storage::wait_ready();
     storage::security_init();
     storage::start();
+    if let Err(e) = resources::start() {
+        klog!(
+            Error,
+            Services,
+            "managerul de resurse nu a pornit: {}",
+            e.description_ro()
+        );
+    }
     if let Err(e) = control::start_registry() {
         klog!(
             Error,
@@ -169,6 +179,7 @@ pub extern "sysv64" fn kernel_entry(info: *const BootInfo) -> ! {
             computetests::TESTS,
             sectests::TESTS,
             regtests::TESTS,
+            restests::TESTS,
         ],
     );
     finish(ok)
