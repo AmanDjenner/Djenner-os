@@ -395,12 +395,20 @@ pub mod aparare {
     pub const STATUS: u32 = SERVICE_BASE + 0x50;
     /// Lista incidentelor (text).
     pub const INCIDENTS: u32 = SERVICE_BASE + 0x51;
-    /// Un incident: `id:u32` → text.
+    /// Un incident: `id:u32` → text; `id = 0` + `pornire:u64 cheie:u64` = un incident din
+    /// registrul persistent (`P<pornire>-<cheie>` la consolă).
     pub const INCIDENT: u32 = SERVICE_BASE + 0x52;
     /// Doar kernelul: politica de răspuns, `auto_carantina:u8` (0 = doar recomandări).
     pub const POLICY: u32 = SERVICE_BASE + 0x53;
-    /// Doar kernelul: închiderea unui incident, `id:u32 fals_pozitiv:u8`.
+    /// Doar kernelul: închiderea unui incident, `id:u32 fals_pozitiv:u8`; `id = 0` +
+    /// `pornire:u64 cheie:u64` = un incident din registrul persistent. Închiderea e scrisă întâi
+    /// în registrul persistent (atomic), apoi aplicată.
     pub const CLOSE: u32 = SERVICE_BASE + 0x54;
+    /// Doar kernelul, pentru teste: injectarea unui defect în registrul persistent al
+    /// serviciului (`1` = scriere întreruptă: doar 77 de octeți dintr-o înregistrare; `2` +
+    /// `indice:u32` = un octet modificat în înregistrarea `indice`). Serviciul încetează să mai
+    /// scrie până la repornire, când recuperarea e verificată.
+    pub const FAULT: u32 = SERVICE_BASE + 0x55;
 }
 
 #[cfg(test)]

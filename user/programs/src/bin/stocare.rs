@@ -47,6 +47,8 @@ const JOURNAL_ROTATE: u64 = 1536 * 1024;
 const PENDING_MAX: usize = 512 * 1024;
 const PENDING_PROCS: usize = 8;
 const BINDS_MAX: usize = 256;
+/// Spațiile serviciilor de sistem pe care kernelul le poate lega (`BIND`).
+const SERVICE_SPACES: &[&str] = &[djenner_rt::abi::store::APARARE_NS];
 
 // ---------------------------------------------------------------- registre
 
@@ -328,6 +330,9 @@ struct Store {
     error: String,
     boot: u64,
     binds: BTreeMap<u32, String>,
+    /// Spațiile serviciilor de sistem (`serviciu/<nume>`): exact un proces, cel legat ultima
+    /// dată de kernel (repornirea serviciului revocă procesul vechi); nu se evacuează.
+    services: BTreeMap<String, u32>,
     pending: BTreeMap<u32, Pending>,
     journal: Journal,
     requests: u64,
@@ -676,6 +681,9 @@ impl Store {
         if sender == 0 {
             return Ok(SYSTEM.to_string());
         }
+        if let Some((ns, _)) = self.services.iter().find(|(_, p)| **p == sender) {
+            return Ok(ns.clone());
+        }
         self.binds.get(&sender).cloned().ok_or_else(|| {
             "procesul nu are spațiu de stocare (doar agenții porniți sub mandat din consolă)"
                 .to_string()
@@ -723,6 +731,10 @@ impl Store {
                 }
                 let pid = u32_at(p, 0);
                 let ns = core::str::from_utf8(&p[4..]).map_err(|_| "spațiu invalid")?;
+                if SERVICE_SPACES.contains(&ns) {
+                    self.services.insert(ns.to_string(), pid);
+                    return Ok(Vec::new());
+                }
                 if !fs::valid_name(ns, fs::NS_MAX) || !ns.starts_with("agent/") {
                     return Err("spațiu de nume invalid".into());
                 }
@@ -932,7 +944,7 @@ impl Store {
             return format!("stocarea nu este disponibilă: {}", self.error);
         };
         let mut spaces: BTreeMap<String, (usize, u64)> = BTreeMap::new();
-        for ns in self.binds.values() {
+        for ns in self.binds.values().chain(self.services.keys()) {
             spaces.entry(ns.clone()).or_default();
         }
         spaces.entry(SYSTEM.to_string()).or_default();
@@ -1107,6 +1119,7 @@ fn main() -> i64 {
         error: "discul nu a fost inițializat".into(),
         boot: 0,
         binds: BTreeMap::new(),
+        services: BTreeMap::new(),
         pending: BTreeMap::new(),
         journal: Journal {
             head: chain::genesis(),

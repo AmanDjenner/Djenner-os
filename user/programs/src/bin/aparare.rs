@@ -13,9 +13,14 @@
 //!   incidentele se reconstruiesc din jurnalul din memorie; evenimentele de dinaintea ultimei
 //!   căderi (ultimul `ServiceDown` emis de kernel) sunt doar reconstruite, fără acțiuni noi
 //!   și fără înregistrări duplicate.
+//! * Starea incidentelor (deschise, închise, fals pozitive) e păstrată în registrul persistent
+//!   (`djenner_sec::ledger`), în spațiul `serviciu/aparare` pe care kernelul îl leagă doar de
+//!   PID-ul curent al serviciului. La repornire, închiderile sunt reaplicate în ordinea
+//!   jurnalului; incidentele pornirilor anterioare rămân vizibile (`P<pornire>-<cheie>`).
 //! * Oprirea de urgență nu depinde de acest serviciu (rămâne în firul consolei).
 //!
-//! Handle 1 = canalul de ascultare; 2 = `AuditLog` (`READ` | `APPEND`); 3 = `Containment`.
+//! Handle 1 = canalul de ascultare; 2 = `AuditLog` (`READ` | `APPEND`); 3 = `Containment`;
+//! 4 = clientul `stocare` (doar dacă există disc).
 #![no_std]
 #![no_main]
 
@@ -28,12 +33,14 @@ use alloc::vec::Vec;
 use core::fmt::Write;
 use djenner_rt::Handle;
 use djenner_rt::abi::contain::Action;
-use djenner_rt::abi::ipc::{MESSAGE_MAX, MessageFlags, PAYLOAD_MAX};
+use djenner_rt::abi::ipc::{HEADER_SIZE, MESSAGE_MAX, MessageFlags, PAYLOAD_MAX};
 use djenner_rt::abi::log::LogLevel;
 use djenner_rt::abi::secev::{
     EventKind, RECORD_SIZE, SEC_NOTIFY, SecRecord, Severity, Source, aparare as proto,
 };
+use djenner_rt::abi::store;
 use djenner_sec::incident::{Book, Change, Recommendation, State};
+use djenner_sec::ledger::{self, Action as LedgerAction, Entry, Ledger, Problem};
 use djenner_sec::rules::Rules;
 
 djenner_rt::entry!(main);
@@ -42,6 +49,9 @@ djenner_rt::global_heap!();
 const LISTEN: Handle = 1;
 const AUDIT: Handle = 2;
 const CONTAIN: Handle = 3;
+const STORE: Handle = 4;
+/// Fișierul registrului (în spațiul `serviciu/aparare`).
+const LEDGER: &str = "incidente";
 /// Înregistrări citite pe apel.
 const BATCH: usize = 32;
 /// Cât se așteaptă o cerere înainte de a verifica anunțurile jurnalului.
@@ -57,6 +67,113 @@ struct Extra {
     tried: BTreeSet<u32>,
     /// Acțiunile și refuzurile, în ordine.
     actions: Vec<String>,
+    /// Cheia în registrul persistent: seq-ul primei dovezi.
+    key: u64,
+    /// Închiderea a fost reaplicată din registru (după repornire).
+    restored: bool,
+}
+
+/// Registrul persistent al stării incidentelor (P1).
+#[derive(Default)]
+struct Persist {
+    /// `None` = fără registru (fără disc, registru ilizibil sau defect injectat).
+    ledger: Option<Ledger>,
+    /// Pornirea curentă a sistemului.
+    boot: u64,
+    /// Ce s-a găsit la pornire.
+    recovery: String,
+    /// Închiderile pornirii curente de reaplicat, în ordinea jurnalului: (seq, cheie, fals).
+    pending: Vec<(u64, u64, bool)>,
+    reapplied: u64,
+    writes: u64,
+    failures: u64,
+}
+
+fn store_call(lbl: u32, payload: &[u8]) -> Result<Vec<u8>, String> {
+    let mut reply = [0u8; MESSAGE_MAX];
+    // Legarea spațiului o trimite kernelul imediat după pornire; o așteptăm cel mult 2 s.
+    for attempt in 0..40 {
+        let m = djenner_rt::call(STORE, lbl, payload, &mut reply)
+            .map_err(|e| format!("serviciul stocare nu răspunde ({})", e.description_ro()))?;
+        let body = &reply[HEADER_SIZE..][..m.payload_len as usize];
+        if !m.flags.contains(MessageFlags::ERROR) {
+            return Ok(body.to_vec());
+        }
+        let e = String::from_utf8_lossy(body).into_owned();
+        if !e.contains("nu are spațiu de stocare") || attempt == 39 {
+            return Err(e);
+        }
+        djenner_rt::sleep_ns(50_000_000);
+    }
+    Err(String::from("stocare: spațiul serviciului nu a fost legat"))
+}
+
+/// Citește un fișier întreg (`None` dacă nu există).
+fn store_get(name: &str) -> Result<Option<Vec<u8>>, String> {
+    let mut out = Vec::new();
+    let mut total = usize::MAX;
+    while out.len() < total {
+        let mut p = Vec::from((out.len() as u32).to_le_bytes());
+        p.extend_from_slice(&4000u16.to_le_bytes());
+        p.push(name.len() as u8);
+        p.extend_from_slice(name.as_bytes());
+        let r = match store_call(store::GET, &p) {
+            Ok(r) => r,
+            Err(e) if e.contains("fișierul nu există") && out.is_empty() => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        if r.len() < 4 {
+            return Err(String::from("răspuns invalid de la stocare"));
+        }
+        total = u32::from_le_bytes([r[0], r[1], r[2], r[3]]) as usize;
+        if r.len() == 4 {
+            break;
+        }
+        out.extend_from_slice(&r[4..]);
+    }
+    Ok(Some(out))
+}
+
+/// Scrie (înlocuiește) sau adaugă; atomic la ultima bucată.
+fn store_put(name: &str, data: &[u8], append: bool) -> Result<(), String> {
+    let room = PAYLOAD_MAX - 2 - name.len();
+    let chunks: Vec<&[u8]> = if data.is_empty() {
+        alloc::vec![data]
+    } else {
+        data.chunks(room).collect()
+    };
+    let last = chunks.len() - 1;
+    for (i, c) in chunks.into_iter().enumerate() {
+        let mut flags = 0;
+        if i == 0 {
+            flags |= store::PUT_FIRST;
+            if append {
+                flags |= store::PUT_APPEND;
+            }
+        }
+        if i == last {
+            flags |= store::PUT_LAST;
+        }
+        let mut p = Vec::with_capacity(2 + name.len() + c.len());
+        p.push(flags);
+        p.push(name.len() as u8);
+        p.extend_from_slice(name.as_bytes());
+        p.extend_from_slice(c);
+        store_call(store::PUT, &p)?;
+    }
+    Ok(())
+}
+
+fn key_ro(boot: u64, key: u64) -> String {
+    format!("P{boot}-{key}")
+}
+
+fn closed_ro(a: LedgerAction) -> &'static str {
+    match a {
+        LedgerAction::Opened => "deschis",
+        LedgerAction::Confirmed => "închis (confirmat)",
+        LedgerAction::FalsePositive => "închis (fals pozitiv)",
+    }
 }
 
 struct Defense {
@@ -75,6 +192,16 @@ struct Defense {
     actions_ok: u64,
     actions_refused: u64,
     refused_requests: u64,
+    persist: Persist,
+}
+
+/// `pornire:u64 cheie:u64` de la octetul 4 (după `id:u32` în INCIDENT, după `id fals` în CLOSE).
+fn key_at(b: &[u8]) -> Option<(u64, u64)> {
+    let x = b.get(4..20)?;
+    Some((
+        u64::from_le_bytes(x[..8].try_into().ok()?),
+        u64::from_le_bytes(x[8..].try_into().ok()?),
+    ))
 }
 
 fn u32_at(b: &[u8], o: usize) -> Option<u32> {
@@ -127,6 +254,187 @@ impl Defense {
             actions_ok: 0,
             actions_refused: 0,
             refused_requests: 0,
+            persist: Persist::default(),
+        }
+    }
+
+    /// O constatare a serviciului în jurnalul de securitate (și la consolă).
+    fn finding(sev: Severity, args: [u64; 3], text: &str) {
+        let _ = djenner_rt::sec_append(AUDIT, EventKind::Finding, sev, 0, args, text);
+        let level = if sev >= Severity::High {
+            LogLevel::Error
+        } else {
+            LogLevel::Warn
+        };
+        djenner_rt::log_with(level, &format!("aparare: {text}"));
+    }
+
+    /// La pornire: citirea și verificarea registrului persistent, recuperarea după o scriere
+    /// întreruptă sau o corupție (copia originală e păstrată, nimic nu e șters).
+    fn load_ledger(&mut self) {
+        let p = &mut self.persist;
+        // La boot, serviciul pornește înaintea lanțului jurnalului (care așteaptă discul): numărul
+        // pornirii e valid abia după prima înregistrare (`Boot`, seq 1).
+        for _ in 0..100 {
+            match djenner_rt::sec_checkpoint(AUDIT) {
+                Ok((seq, _, boot)) if seq > 0 => {
+                    p.boot = boot;
+                    break;
+                }
+                _ => djenner_rt::sleep_ns(50_000_000),
+            }
+        }
+        if djenner_rt::handle_inspect(STORE).is_err() {
+            p.recovery =
+                String::from("fără disc: starea incidentelor nu se păstrează după repornire");
+            return;
+        }
+        let data = match store_get(LEDGER) {
+            Ok(Some(d)) => d,
+            Ok(None) => {
+                p.ledger = Some(Ledger::new());
+                p.recovery = String::from("registru nou");
+                return;
+            }
+            Err(e) => {
+                p.recovery = format!(
+                    "registrul nu poate fi citit ({e}); nu este suprascris — starea nu se mai \
+                     păstrează până la decizia administratorului"
+                );
+                let t = format!("registrul incidentelor nu poate fi citit: {e}");
+                Self::finding(Severity::High, [0, 0, 0], &t);
+                return;
+            }
+        };
+        let l = ledger::load(&data);
+        let n = l.ledger.len();
+        let (rewrite, text) = match l.problem {
+            None => (
+                false,
+                format!("{n} înregistrări verificate (lanț SHA-256 intact)"),
+            ),
+            Some(Problem::TornTail { bytes }) => {
+                let t = format!(
+                    "registrul incidentelor: scriere întreruptă recuperată — {bytes} octeți \
+                     incompleți eliminați, {n} înregistrări verificate păstrate"
+                );
+                Self::finding(Severity::Medium, [n as u64, bytes as u64, 0], &t);
+                (true, t)
+            }
+            Some(Problem::Corrupt { index, why }) => {
+                // Dovada: copia originală, păstrată înainte de orice rescriere.
+                let copy = format!(
+                    "incidente.corupt.{}.{}",
+                    p.boot,
+                    djenner_rt::clock_ns() / 1_000_000
+                );
+                if let Err(e) = store_put(&copy, &data, false) {
+                    p.recovery = format!(
+                        "registru corupt la înregistrarea {index} ({why}); copia nu a putut fi \
+                         păstrată ({e}), deci registrul nu este rescris"
+                    );
+                    Self::finding(Severity::High, [index as u64, 0, 0], &p.recovery);
+                    return;
+                }
+                let t = format!(
+                    "registrul incidentelor corupt la înregistrarea {index} ({why}); copia \
+                     originală păstrată în {copy}; {n} înregistrări verificate păstrate"
+                );
+                Self::finding(Severity::High, [index as u64, n as u64, 0], &t);
+                (true, t)
+            }
+        };
+        let mut ledger = l.ledger;
+        let mut text = text;
+        if ledger.len() >= ledger::COMPACT_AT {
+            ledger = ledger.compacted(ledger::COMPACT_KEEP);
+            let _ = write!(
+                text,
+                "; compactat la {} înregistrări (cele mai noi {} incidente)",
+                ledger.len(),
+                ledger::COMPACT_KEEP
+            );
+        }
+        let rewrite = rewrite || ledger.len() != n;
+        if rewrite && let Err(e) = store_put(LEDGER, &ledger.encode_all(), false) {
+            p.recovery = format!("{text}; rescrierea a eșuat ({e}): registrul nu mai e scris");
+            return;
+        }
+        p.pending = ledger
+            .entries()
+            .iter()
+            .filter(|e| e.boot == p.boot && e.action.is_close())
+            .map(|e| (e.at_seq, e.key, e.action == LedgerAction::FalsePositive))
+            .collect();
+        p.pending.sort_unstable();
+        p.ledger = Some(ledger);
+        p.recovery = text;
+    }
+
+    /// Scrie o înregistrare: întâi pe disc (o singură scriere atomică), apoi în memorie.
+    fn persist_write(&mut self, e: &Entry) -> Result<(), String> {
+        let p = &mut self.persist;
+        let l = p
+            .ledger
+            .as_mut()
+            .ok_or("registrul persistent nu este disponibil")?;
+        if l.len() >= ledger::COMPACT_AT {
+            let c = l.compacted(ledger::COMPACT_KEEP);
+            store_put(LEDGER, &c.encode_all(), false)?;
+            *l = c;
+        }
+        let rec = l.prepare(e).map_err(String::from)?;
+        match store_put(LEDGER, &rec, true) {
+            Ok(()) => {
+                l.commit(&rec);
+                p.writes += 1;
+                Ok(())
+            }
+            Err(why) => {
+                p.failures += 1;
+                djenner_rt::log_with(
+                    LogLevel::Error,
+                    &format!("aparare: scrierea în registrul incidentelor a eșuat: {why}"),
+                );
+                Err(why)
+            }
+        }
+    }
+
+    /// SHA-256 al înregistrării-dovadă `seq` (zero dacă nu mai e în memorie).
+    fn evidence_digest(seq: u64, current: &SecRecord) -> [u8; 32] {
+        if current.seq == seq {
+            return ledger::evidence_digest(&current.encode());
+        }
+        let mut b = [0u8; RECORD_SIZE];
+        match djenner_rt::sec_read(AUDIT, seq - 1, &mut b) {
+            Ok(1) if SecRecord::decode(&b).is_ok_and(|r| r.seq == seq) => {
+                ledger::evidence_digest(&b)
+            }
+            _ => [0; 32],
+        }
+    }
+
+    /// Reaplică închiderile din registru făcute înainte de evenimentul `before`.
+    fn apply_closures(&mut self, before: u64) {
+        while let Some(&(at, key, fp)) = self.persist.pending.first() {
+            if at >= before {
+                break;
+            }
+            self.persist.pending.remove(0);
+            let id = self
+                .extra
+                .iter()
+                .find(|(_, x)| x.key == key)
+                .map(|(i, _)| *i);
+            if let Some(id) = id
+                && self.book.close(id, fp).is_ok()
+            {
+                self.persist.reapplied += 1;
+                if let Some(x) = self.extra.get_mut(&id) {
+                    x.restored = true;
+                }
+            }
         }
     }
 
@@ -171,14 +479,13 @@ impl Defense {
 
     /// Analizează tot ce e nou în jurnal.
     fn pump(&mut self) {
-        let mut recs = Vec::new();
-        let _ = Self::scan(self.last, 0, |r| recs.push(*r));
-        for r in &recs {
-            self.observe(r);
-        }
+        // Pe rând, fără a copia tot jurnalul din memorie (după o inundare: mii de înregistrări).
+        let _ = Self::scan(self.last, 0, |r| self.observe(r));
+        self.apply_closures(self.last + 1);
     }
 
     fn observe(&mut self, r: &SecRecord) {
+        self.apply_closures(r.seq);
         self.last = r.seq;
         // Contabilitatea exactă a pierderilor o ține kernelul (P4); aici doar o însumăm.
         if r.kind == EventKind::AnalysisGap && r.source == Source::Kernel {
@@ -205,6 +512,30 @@ impl Defense {
         let Some(inc) = self.book.get(id).cloned() else {
             return;
         };
+        if matches!(change, Change::Opened(_)) {
+            let key = inc.evidence.first().copied().unwrap_or(r.seq);
+            self.extra.entry(id).or_default().key = key;
+            let known = self
+                .persist
+                .ledger
+                .as_ref()
+                .is_none_or(|l| l.opened(self.persist.boot, key).is_some());
+            if !known {
+                let e = Entry {
+                    action: LedgerAction::Opened,
+                    risk: inc.risk as u8,
+                    boot: self.persist.boot,
+                    key,
+                    at_seq: r.seq,
+                    time_ns: r.time_ns,
+                    pid: inc.pid,
+                    id,
+                    mandate: inc.mandate,
+                    evidence: Self::evidence_digest(key, r),
+                };
+                let _ = self.persist_write(&e);
+            }
+        }
         let ex = self.extra.entry(id).or_default();
         if replay {
             ex.reconstructed = true;
@@ -335,9 +666,30 @@ impl Defense {
             let _ = writeln!(
                 s,
                 "repornit: {rebuilt} incidente reconstruite din jurnal (evenimentele până la seq {} \
-                 nu au declanșat acțiuni noi); închiderile anterioare nu se păstrează",
-                self.replay_until
+                 nu au declanșat acțiuni noi); închideri reaplicate din registru: {}",
+                self.replay_until, self.persist.reapplied
             );
+        }
+        let p = &self.persist;
+        match &p.ledger {
+            Some(l) => {
+                let hist = self.historic();
+                let _ = writeln!(
+                    s,
+                    "registrul incidentelor (serviciu/aparare/{LEDGER}): {} înregistrări, \
+                     {} incidente din alte porniri sau nereconstruite ({} deschise); scrieri {}, \
+                     eșuate {}; la pornire: {}",
+                    l.len(),
+                    hist.len(),
+                    hist.iter().filter(|(_, c)| c.is_none()).count(),
+                    p.writes,
+                    p.failures,
+                    p.recovery
+                );
+            }
+            None => {
+                let _ = writeln!(s, "registrul incidentelor: inactiv — {}", p.recovery);
+            }
         }
         let _ = writeln!(
             s,
@@ -346,6 +698,34 @@ impl Defense {
             self.first_seen, self.lost, self.lost_critical, self.refused_requests
         );
         s
+    }
+
+    /// Incidentele din registru care nu sunt în memorie (alte porniri sau dovezi pierdute):
+    /// deschiderea și închiderea, dacă există.
+    fn historic(&self) -> Vec<(&Entry, Option<&Entry>)> {
+        let Some(l) = &self.persist.ledger else {
+            return Vec::new();
+        };
+        l.entries()
+            .iter()
+            .filter(|e| e.action == LedgerAction::Opened)
+            .filter(|e| e.boot != self.persist.boot || !self.extra.values().any(|x| x.key == e.key))
+            .map(|e| (e, l.closed(e.boot, e.key)))
+            .collect()
+    }
+
+    fn historic_line(o: &Entry, c: Option<&Entry>) -> String {
+        format!(
+            "incident {}: risc {}, {}, procesul {}, mandatul {}; din registrul persistent \
+             (pornirea {}, incidentul {} al acelei instanțe)",
+            key_ro(o.boot, o.key),
+            Severity::from_raw(o.risk).map_or("?", Severity::name_ro),
+            closed_ro(c.map_or(LedgerAction::Opened, |c| c.action)),
+            o.pid,
+            o.mandate,
+            o.boot,
+            o.id
+        )
     }
 
     fn line(&self, i: &djenner_sec::incident::Incident) -> String {
@@ -367,28 +747,31 @@ impl Defense {
             } else {
                 "doar recomandare"
             },
-            if ex.is_some_and(|e| e.reconstructed) {
-                " [reconstruit]"
-            } else {
-                ""
+            match ex {
+                Some(e) if e.restored => " [reconstruit] [închiderea păstrată în registru]",
+                Some(e) if e.reconstructed => " [reconstruit]",
+                _ => "",
             }
         )
     }
 
     fn incidents(&self) -> String {
         let all = self.book.all();
-        if all.is_empty() {
+        let hist = self.historic();
+        if all.is_empty() && hist.is_empty() {
             return String::from("niciun incident");
         }
         // Cele mai noi încap întotdeauna; cele vechi se omit dacă răspunsul e prea lung.
         let mut lines: Vec<String> = Vec::new();
         let mut len = 0;
-        for i in all.iter().rev() {
-            let l = self.line(i);
+        let total = all.len() + hist.len();
+        let current = all.iter().rev().map(|i| self.line(i));
+        let older = hist.iter().rev().map(|(o, c)| Self::historic_line(o, *c));
+        for l in current.chain(older) {
             if len + l.len() + 64 > PAYLOAD_MAX {
                 lines.push(format!(
                     "… și încă {} incidente mai vechi",
-                    all.len() - lines.len()
+                    total - lines.len()
                 ));
                 break;
             }
@@ -407,6 +790,19 @@ impl Defense {
         let mut s = self.line(i);
         s.push('\n');
         let _ = writeln!(s, "deschis la {} ms de la pornire", i.opened_ns / 1_000_000);
+        if let Some(ex) = self.extra.get(&id) {
+            let saved = self
+                .persist
+                .ledger
+                .as_ref()
+                .is_some_and(|l| l.opened(self.persist.boot, ex.key).is_some());
+            let _ = writeln!(
+                s,
+                "registrul persistent: {} ({})",
+                key_ro(self.persist.boot, ex.key),
+                if saved { "păstrat" } else { "nepăstrat" }
+            );
+        }
         for f in &i.facts {
             let _ = writeln!(s, "fapt: {f}");
         }
@@ -438,6 +834,173 @@ impl Defense {
         Ok(s)
     }
 
+    fn historic_detail(&self, boot: u64, key: u64) -> Result<String, String> {
+        let l = self
+            .persist
+            .ledger
+            .as_ref()
+            .ok_or("registrul persistent nu este disponibil")?;
+        let o = l
+            .opened(boot, key)
+            .ok_or_else(|| format!("incidentul {} nu există în registru", key_ro(boot, key)))?;
+        let c = l.closed(boot, key);
+        let mut s = Self::historic_line(o, c);
+        s.push('\n');
+        let hex = |h: &[u8; 32]| {
+            let mut t = String::new();
+            for b in &h[..8] {
+                let _ = write!(t, "{b:02x}");
+            }
+            t
+        };
+        let _ = writeln!(
+            s,
+            "dovada: seq {key} în jurnalul de securitate al pornirii {boot}, SHA-256 {}…",
+            if o.evidence == [0; 32] {
+                String::from("indisponibil (dovada ieșise din memorie)")
+            } else {
+                hex(&o.evidence)
+            }
+        );
+        if let Some(c) = c {
+            let _ = writeln!(
+                s,
+                "închis de administrator: {} (după seq {})",
+                closed_ro(c.action),
+                c.at_seq
+            );
+        }
+        Ok(s)
+    }
+
+    /// Închiderea (doar consola): întâi în registrul persistent, apoi în memorie.
+    fn close(&mut self, id: u32, fp: bool, key: Option<(u64, u64)>) -> Result<String, String> {
+        let action = if fp {
+            LedgerAction::FalsePositive
+        } else {
+            LedgerAction::Confirmed
+        };
+        let how = if fp { "fals pozitiv" } else { "confirmat" };
+        let boot = self.persist.boot;
+        let (entry, name) = if id != 0 {
+            let i = self
+                .book
+                .get(id)
+                .ok_or_else(|| format!("incidentul {id} nu există"))?;
+            if i.state != State::Open {
+                return Err(String::from("incidentul este deja închis"));
+            }
+            let key = self.extra.get(&id).map_or(0, |x| x.key);
+            let evidence = self
+                .persist
+                .ledger
+                .as_ref()
+                .and_then(|l| l.opened(boot, key))
+                .map_or([0; 32], |o| o.evidence);
+            let e = Entry {
+                action,
+                risk: i.risk as u8,
+                boot,
+                key,
+                at_seq: self.last,
+                time_ns: djenner_rt::clock_ns(),
+                pid: i.pid,
+                id,
+                mandate: i.mandate,
+                evidence,
+            };
+            (e, format!("{id}"))
+        } else {
+            let (b, k) = key.ok_or("folosire: CLOSE 0 fals_pozitiv pornire cheie")?;
+            if b == boot && self.extra.values().any(|x| x.key == k) {
+                return Err(String::from(
+                    "incidentul e în memorie: închide-l după numărul lui",
+                ));
+            }
+            let o = self
+                .persist
+                .ledger
+                .as_ref()
+                .and_then(|l| l.opened(b, k))
+                .copied()
+                .ok_or_else(|| format!("incidentul {} nu există în registru", key_ro(b, k)))?;
+            let e = Entry {
+                action,
+                at_seq: self.last,
+                time_ns: djenner_rt::clock_ns(),
+                ..o
+            };
+            (e, key_ro(b, k))
+        };
+        let kept = if self.persist.ledger.is_some() {
+            self.persist_write(&entry).map_err(|w| {
+                format!(
+                    "închiderea nu a putut fi scrisă în registrul persistent ({w}); incidentul \
+                     rămâne deschis"
+                )
+            })?;
+            "păstrat în registrul persistent"
+        } else {
+            "fără registru persistent: nu se păstrează după repornire"
+        };
+        if id != 0 {
+            self.book.close(id, fp).map_err(String::from)?;
+        }
+        let t = format!("incidentul {name} închis de administrator ({how}); {kept}");
+        let _ = djenner_rt::sec_append(
+            AUDIT,
+            EventKind::Finding,
+            Severity::Info,
+            0,
+            [u64::from(id), u64::from(fp), entry.key],
+            &format!("incidentul {name} închis ({how}), dovada seq {}", entry.key),
+        );
+        djenner_rt::log(&format!("aparare: {t}"));
+        Ok(t)
+    }
+
+    /// Injectarea unui defect în registru (doar kernelul, pentru teste).
+    fn fault(&mut self, p: &[u8]) -> Result<String, String> {
+        let l = self
+            .persist
+            .ledger
+            .as_ref()
+            .ok_or("registrul persistent nu este disponibil")?;
+        let t = match p.first().copied() {
+            Some(1) => {
+                let e = Entry {
+                    action: LedgerAction::Opened,
+                    risk: 0,
+                    boot: self.persist.boot,
+                    key: u64::MAX,
+                    at_seq: self.last,
+                    time_ns: 0,
+                    pid: 0,
+                    id: 0,
+                    mandate: 0,
+                    evidence: [0; 32],
+                };
+                let rec = l.prepare(&e).map_err(String::from)?;
+                store_put(LEDGER, &rec[..77], true)?;
+                String::from("scriere întreruptă simulată: 77 de octeți dintr-o înregistrare")
+            }
+            Some(2) => {
+                let idx = u32_at(p, 1).ok_or("folosire: FAULT 2 indice:u32")? as usize;
+                let mut data = store_get(LEDGER)?.ok_or("registrul nu există")?;
+                let at = idx * ledger::RECORD + 30;
+                let b = data.get_mut(at).ok_or("indice în afara registrului")?;
+                *b ^= 0x01;
+                store_put(LEDGER, &data, false)?;
+                format!("octetul {at} modificat (înregistrarea {idx})")
+            }
+            _ => return Err(String::from("folosire: FAULT 1 | FAULT 2 indice:u32")),
+        };
+        self.persist.ledger = None;
+        self.persist.recovery = format!("defect injectat ({t}); verificarea la repornire");
+        djenner_rt::log_with(LogLevel::Warn, &format!("aparare: TEST — {t}"));
+        Ok(t)
+    }
+
     fn refuse(&mut self, sender: u32, why: &str) -> String {
         self.refused_requests += 1;
         djenner_rt::log_with(
@@ -453,11 +1016,16 @@ impl Defense {
             proto::INCIDENTS => Ok(self.incidents().into_bytes()),
             proto::INCIDENT => {
                 let id = u32_at(p, 0).ok_or("folosire: INCIDENT id:u32")?;
+                if id == 0 {
+                    let (boot, key) = key_at(p).ok_or("folosire: INCIDENT 0 pornire cheie")?;
+                    return self.historic_detail(boot, key).map(String::into_bytes);
+                }
                 self.incident(id).map(String::into_bytes)
             }
-            proto::POLICY | proto::CLOSE if sender != 0 => {
+            proto::POLICY | proto::CLOSE | proto::FAULT if sender != 0 => {
                 Err(self.refuse(sender, "doar administratorul (consola) schimbă politica"))
             }
+            proto::FAULT => self.fault(p).map(String::into_bytes),
             proto::POLICY => {
                 let on = p.first().copied().unwrap_or(0) != 0;
                 self.book.policy.auto_quarantine = on;
@@ -472,21 +1040,8 @@ impl Defense {
             proto::CLOSE => {
                 let id = u32_at(p, 0).ok_or("folosire: CLOSE id:u32 fals_pozitiv:u8")?;
                 let fp = p.get(4).copied().unwrap_or(0) != 0;
-                self.book.close(id, fp).map_err(String::from)?;
-                let t = format!(
-                    "incidentul {id} închis de administrator ({})",
-                    if fp { "fals pozitiv" } else { "confirmat" }
-                );
-                let _ = djenner_rt::sec_append(
-                    AUDIT,
-                    EventKind::Finding,
-                    Severity::Info,
-                    0,
-                    [u64::from(id), u64::from(fp), 0],
-                    &t,
-                );
-                djenner_rt::log(&format!("aparare: {t}"));
-                Ok(t.into_bytes())
+                self.close(id, fp, key_at(&p[p.len().min(1)..]))
+                    .map(String::into_bytes)
             }
             _ => Err(String::from("cerere necunoscută")),
         }
@@ -510,6 +1065,7 @@ fn main() -> i64 {
         return 1;
     }
     let mut d = Defense::new();
+    d.load_ledger();
     d.find_replay_boundary();
     // Anunțurile kernelului: capătul `tx` e dat kernelului, `rx` rămâne aici.
     let (tx, rx) = match djenner_rt::channel_create() {
@@ -529,7 +1085,8 @@ fn main() -> i64 {
     d.pump();
     djenner_rt::log(&format!(
         "serviciul aparare a pornit (inelul 3): detecție deterministă, fără AI; răspuns automat \
-         implicit dezactivat (politica o dă administratorul); {} evenimente analizate{}",
+         implicit dezactivat (politica o dă administratorul); {} evenimente analizate{}; \
+         registrul incidentelor: {}",
         d.rules.seen,
         if d.replay_until != 0 {
             format!(
@@ -539,7 +1096,8 @@ fn main() -> i64 {
             )
         } else {
             String::new()
-        }
+        },
+        d.persist.recovery
     ));
     let mut buf = [0u8; MESSAGE_MAX];
     let mut note = [0u8; MESSAGE_MAX];

@@ -49,6 +49,7 @@ refute 1 "copia pe disc a jurnalului de securitate s-a oprit" "jurnalul de secur
 expect 1 "disc nou formatat DJFS" "stocare: disc gol; îl formatez DJFS"
 expect 1 "prima pornire de pe disc" "pornirea nr\. 1 de pe acest disc"
 expect 1 "agent nou fără memorie" "agent_ai: memorie persistentă goală"
+expect 1 "registrul incidentelor nou" "registrul incidentelor: registru nou"
 
 echo "== jurnalul de securitate: verificatorul extern =="
 python3 "$ROOT/scripts/djfs-sec.py" verifica "$IMG" "$TARGET_DIR/persist-1.log" \
@@ -83,6 +84,7 @@ expect 2 "jurnal nou, verificat după carantină" "STO-06: jurnal: lanț verific
 expect 2 "jurnal de securitate modificat cu CRC recalculat: detectat la montare" "JURNALUL DE SECURITATE PERSISTENT A FOST MODIFICAT: .*înregistrarea [0-9]+"
 expect 2 "constatarea kernelului despre copia modificată (risc ridicat)" "JURNALUL DE SECURITATE DE PE DISC A FOST MODIFICAT: .*carantină"
 expect 2 "jurnal de securitate nou, verificat după carantină" "SEC-05: jurnal de securitate: lanț verificat"
+expect 2 "incidentele închise ale pornirii 1 păstrate (închis, fals pozitiv)" "INC-02: incidentele pornirii 1 păstrate după repornirea sistemului: [1-9][0-9]* confirmate, [1-9][0-9]* fals pozitive"
 python3 "$ROOT/scripts/djfs-sec.py" verifica "$IMG" "$TARGET_DIR/persist-2.log" \
   || fail "jurnalul de securitate al pornirii 2 nu se verifică extern"
 echo "  ✓ jurnalul de securitate al pornirii 2: verificat extern, sigiliul final pe disc"

@@ -74,13 +74,17 @@ fn last_seq() -> u64 {
     secjournal::checkpoint().1
 }
 
-/// Rândul incidentului procesului `pid` din `incidente` (așteaptă cel mult `ms`).
+/// Rândul incidentului (din memoria instanței curente) al procesului `pid` din `incidente`
+/// (așteaptă cel mult `ms`). Rândurile din registrul persistent sunt excluse: PID-urile se
+/// repetă de la o pornire la alta.
 fn incident_line(pid: u64, ms: u64) -> Option<String> {
     let key = format!("procesul {pid},");
     let end = time::uptime_ns() + ms * 1_000_000;
     loop {
         if let Ok(t) = aparare::call(proto::INCIDENTS, &[])
-            && let Some(l) = t.lines().find(|l| l.contains(&key))
+            && let Some(l) = t
+                .lines()
+                .find(|l| l.contains(&key) && !l.contains("din registrul persistent"))
         {
             return Some(String::from(l));
         }
@@ -129,6 +133,89 @@ fn runs_advance(pid: u64, ms: u64) -> bool {
     let before = scheduler::runs_of(pid).unwrap_or(0);
     sleep_ms(ms);
     scheduler::runs_of(pid).unwrap_or(0) != before
+}
+
+/// Atacatorii din INC-01 (incidentele închise: confirmat, fals pozitiv).
+static INC01: (AtomicU64, AtomicU64) = (AtomicU64::new(0), AtomicU64::new(0));
+
+fn status() -> String {
+    aparare::call(proto::STATUS, &[]).unwrap_or_default()
+}
+
+/// Numărul de înregistrări din registrul persistent (din `STATUS`).
+fn ledger_records(status: &str) -> Option<usize> {
+    status
+        .split("registrul incidentelor (serviciu/aparare/incidente): ")
+        .nth(1)?
+        .split(' ')
+        .next()?
+        .parse()
+        .ok()
+}
+
+/// Rândurile din `incidente` ale procesului `pid` din pornirea curentă (din memorie și din
+/// registru; PID-urile altor porniri sunt alte procese).
+fn lines_of(pid: u64) -> Vec<String> {
+    let key = format!("procesul {pid},");
+    let boot = secjournal::checkpoint().0;
+    let here = format!("(pornirea {boot},");
+    aparare::call(proto::INCIDENTS, &[])
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| l.contains(&key))
+        .filter(|l| !l.contains("din registrul persistent") || l.contains(&here))
+        .map(String::from)
+        .collect()
+}
+
+/// Un incident nou: `atac_sondare` sub mandat, oprit înainte de închidere (nicio dovadă nouă).
+fn make_incident(label: &str) -> Result<(u64, u32), &'static str> {
+    let (m, pid) = start("atac_sondare", label)?;
+    let line = incident_line(pid, 6000);
+    stop(m);
+    let id = line
+        .as_deref()
+        .and_then(incident_id)
+        .ok_or("atacul simulat nu a deschis un incident")?;
+    // Evenimentele opririi ajung la aparare înainte de închidere.
+    sleep_ms(300);
+    let _ = aparare::call(proto::STATUS, &[]);
+    Ok((pid, id))
+}
+
+fn close(id: u32, fp: bool) -> Result<String, String> {
+    let mut p = Vec::from(id.to_le_bytes());
+    p.push(u8::from(fp));
+    aparare::call(proto::CLOSE, &p)
+}
+
+/// Oprirea și pornirea serviciului din consolă; întoarce `STATUS` al instanței noi.
+fn restart_aparare() -> Result<String, &'static str> {
+    let (old, _) = aparare::pid();
+    need(aparare::stop_service(), "aparare nu a putut fi oprit")?;
+    need(aparare::start_service(), "aparare nu a putut fi pornit")?;
+    wait_new_instance(old, 5000)
+        .map(|(_, s)| s)
+        .ok_or("aparare nu a repornit")
+}
+
+/// Închiderile din INC-01 sunt încă în vigoare.
+fn closures_kept() -> Result<(), &'static str> {
+    let (pa, pb) = (
+        INC01.0.load(Ordering::Relaxed),
+        INC01.1.load(Ordering::Relaxed),
+    );
+    if pa == 0 {
+        return Ok(());
+    }
+    for (pid, want) in [(pa, "închis (confirmat)"), (pb, "închis (fals pozitiv)")] {
+        let ls = lines_of(pid);
+        if !ls.iter().any(|l| l.contains(want)) || ls.iter().any(|l| l.contains(", deschis,")) {
+            klog!(Error, Security, "procesul {pid}: {:?}", ls);
+            return Err("o închidere anterioară s-a pierdut");
+        }
+    }
+    Ok(())
 }
 
 pub static TESTS: &[Test] = &[
@@ -419,8 +506,22 @@ pub static TESTS: &[Test] = &[
             let cde01 = CDE01_PID.load(Ordering::Relaxed);
             let line = incident_line(cde01, 1000).unwrap_or_default();
             if !line.contains("[reconstruit]") {
+                klog!(
+                    Error,
+                    Security,
+                    "SEC-E02: procesul {cde01}: „{line}”; incidente: {}",
+                    aparare::call(proto::INCIDENTS, &[]).unwrap_or_default()
+                );
                 stop(m);
                 return Err("incidentul anterior nu a fost reconstruit după repornire");
+            }
+            // P1: închiderea din CDE-01 e reaplicată din registrul persistent (dacă există disc).
+            if storage::available()
+                && (!line.contains("închis (")
+                    || !line.contains("[închiderea păstrată în registru]"))
+            {
+                stop(m);
+                return Err("închiderea incidentului anterior nu a fost păstrată după repornire");
             }
             sleep_ms(500);
             let ev = events_after(from);
@@ -474,6 +575,291 @@ pub static TESTS: &[Test] = &[
             if !ok {
                 return Err("aparare nu a pornit din nou din consolă");
             }
+            Ok(())
+        },
+    },
+    Test {
+        id: "INC-01",
+        name: "persistența incidentelor: închiderea și fals pozitivul scrise întâi pe disc, păstrate după repornirea aparare, corelate cu dovada originală din jurnal",
+        run: |_| {
+            if !storage::available() {
+                return Err("fără disc: persistența nu poate fi verificată");
+            }
+            let n0 = ledger_records(&status()).ok_or("registrul incidentelor nu este activ")?;
+            let from = last_seq();
+            let (pa, ia) = make_incident("inc-01a")?;
+            let (pb, ib) = make_incident("inc-01b")?;
+            INC01.0.store(pa, Ordering::Relaxed);
+            INC01.1.store(pb, Ordering::Relaxed);
+            let ra = need(close(ia, false), "închiderea incidentului a eșuat")?;
+            let rb = need(close(ib, true), "marcarea ca fals pozitiv a eșuat")?;
+            if !ra.contains("păstrat în registrul persistent")
+                || !rb.contains("păstrat în registrul persistent")
+            {
+                return Err("închiderile nu au fost confirmate ca scrise în registru");
+            }
+            if close(ia, true).is_ok() {
+                return Err("un incident închis a fost închis a doua oară");
+            }
+            // Corelarea: constatarea închiderii poartă cheia = seq-ul primei dovezi, care e un
+            // eveniment original al atacatorului (nemodificat, încă în jurnal).
+            let ev = events_after(from);
+            let (apid, _) = aparare::pid();
+            let mut keys = Vec::new();
+            for (pid, id, fp) in [(pa, ia, 0), (pb, ib, 1)] {
+                let f = ev
+                    .iter()
+                    .find(|r| {
+                        r.kind == EventKind::Finding
+                            && r.source == Source::Service
+                            && r.args[0] == u64::from(id)
+                            && r.args[1] == fp
+                            && r.args[3] == apid
+                    })
+                    .ok_or("închiderea lipsește din jurnalul de securitate")?;
+                let key = f.args[2];
+                let orig = ev
+                    .iter()
+                    .find(|r| r.seq == key)
+                    .ok_or("dovada originală nu mai e în jurnal")?;
+                if u64::from(orig.pid) != pid || orig.source != Source::Kernel {
+                    return Err("cheia incidentului nu indică dovada originală");
+                }
+                let d = need(
+                    aparare::call(proto::INCIDENT, &id.to_le_bytes()),
+                    "detaliul incidentului",
+                )?;
+                if !d.contains(&format!("-{key} (păstrat)")) {
+                    return Err("detaliul nu arată cheia din registrul persistent");
+                }
+                keys.push(key);
+            }
+            let n1 = ledger_records(&status()).unwrap_or(0);
+            if n1 < n0 + 4 {
+                return Err("registrul nu conține deschiderile și închiderile");
+            }
+            let st = restart_aparare()?;
+            for (pid, want) in [(pa, "închis (confirmat)"), (pb, "închis (fals pozitiv)")] {
+                let ls = lines_of(pid);
+                if !ls.iter().any(|l| l.contains(want))
+                    || ls.iter().any(|l| l.contains(", deschis,"))
+                {
+                    klog!(Error, Security, "INC-01: procesul {pid}: {:?}", ls);
+                    return Err("starea închisă nu a fost păstrată după repornirea aparare");
+                }
+            }
+            klog!(
+                Info,
+                Security,
+                "INC-01: registru {n0} → {n1} înregistrări; chei {:?}; după repornire: {}",
+                keys,
+                st.lines()
+                    .find(|l| l.starts_with("repornit:"))
+                    .unwrap_or("?")
+            );
+            Ok(())
+        },
+    },
+    Test {
+        id: "INC-03",
+        name: "registrul incidentelor: scriere întreruptă recuperată fără pierderi; corupție detectată, copia originală păstrată, prefixul verificat folosit, constatare de risc ridicat",
+        run: |_| {
+            if !storage::available() {
+                return Err("fără disc: persistența nu poate fi verificată");
+            }
+            let n0 = ledger_records(&status()).ok_or("registrul incidentelor nu este activ")?;
+            need(
+                aparare::call(proto::FAULT, &[1]),
+                "scrierea întreruptă nu a putut fi simulată",
+            )?;
+            let st = restart_aparare()?;
+            let want = format!(
+                "scriere întreruptă recuperată — 77 octeți incompleți eliminați, {n0} înregistrări verificate păstrate"
+            );
+            if !st.contains(&want) {
+                klog!(Error, Security, "INC-03: {st}");
+                return Err("scrierea întreruptă nu a fost recuperată corect");
+            }
+            closures_kept()?;
+            // Corupție: un octet modificat în ultima înregistrare (deschiderea unui incident nou).
+            let (_, _) = make_incident("inc-03")?;
+            let end = time::uptime_ns() + 3_000_000_000;
+            while ledger_records(&status()).unwrap_or(0) < n0 + 1 && time::uptime_ns() < end {
+                sleep_ms(50);
+            }
+            let n1 = ledger_records(&status()).unwrap_or(0);
+            if n1 < n0 + 1 {
+                return Err("incidentul nou nu a ajuns în registru");
+            }
+            let bad = (n1 - 1) as u32;
+            let mut p = alloc::vec![2u8];
+            p.extend_from_slice(&bad.to_le_bytes());
+            need(
+                aparare::call(proto::FAULT, &p),
+                "corupția nu a putut fi simulată",
+            )?;
+            let from = last_seq();
+            let st = restart_aparare()?;
+            let want = format!("registrul incidentelor corupt la înregistrarea {bad}");
+            if !st.contains(&want)
+                || !st.contains("copia originală păstrată în incidente.corupt.")
+                || !st.contains(&format!("{bad} înregistrări verificate păstrate"))
+            {
+                klog!(Error, Security, "INC-03: {st}");
+                return Err("corupția registrului nu a fost detectată și tratată corect");
+            }
+            let files = need(
+                storage::call(
+                    djenner_abi::store::LIST_NS,
+                    djenner_abi::store::APARARE_NS.as_bytes(),
+                )
+                .map(|b| String::from_utf8_lossy(&b).into_owned()),
+                "lista fișierelor aparare",
+            )?;
+            if !files.contains("incidente.corupt.") {
+                return Err("copia registrului corupt nu a fost păstrată");
+            }
+            let high = events_after(from).iter().any(|r| {
+                r.kind == EventKind::Finding
+                    && r.source == Source::Service
+                    && r.severity == Severity::High
+                    && r.text().contains("corupt")
+            });
+            if !high {
+                return Err("corupția nu a fost raportată în jurnalul de securitate");
+            }
+            closures_kept()?;
+            klog!(
+                Info,
+                Security,
+                "INC-03: scriere întreruptă: 77 o eliminați, {n0} înregistrări păstrate; corupție la {bad}: copie păstrată, {bad} înregistrări păstrate, închiderile anterioare intacte"
+            );
+            Ok(())
+        },
+    },
+    Test {
+        id: "INC-04",
+        name: "un agent obișnuit nu poate modifica incidentele: mandatul cu domeniul audit refuzat, conectarea la aparare, citirea registrului prin stocare și BIND refuzate",
+        run: |_| {
+            let from_log = crate::log::last_seq();
+            // Un agent nu poate primi domeniul jurnalului de audit (deci nici accesul la aparare).
+            let mut audit = rules();
+            audit.scope = Scope::of(&[Domain::Workspace, Domain::AuditLog]);
+            if let Ok(m) =
+                mandate::create_named("inc-04b", "testul persistenței incidentelor", audit, None)
+            {
+                stop(m);
+                return Err("un mandat cu domeniul jurnalului de audit a fost acordat");
+            }
+            let m =
+                mandate::create_named("inc-04", "testul persistenței incidentelor", rules(), None)
+                    .map_err(|r| r.description_ro())?;
+            let caps = mandate::caps_for(m).into_iter().map(|(c, _)| c).collect();
+            let pid = match process::spawn("atac_incidente", caps, Some(m)) {
+                Ok(p) => p,
+                Err(e) => {
+                    stop(m);
+                    return Err(e.description_ro());
+                }
+            };
+            storage::bind(pid, m);
+            let end = time::uptime_ns() + 15_000_000_000;
+            while process::status(pid) == Some(Status::Running) && time::uptime_ns() < end {
+                sleep_ms(50);
+            }
+            let st = process::status(pid);
+            stop(m);
+            if st != Some(Status::Exited(0)) {
+                klog!(Error, Security, "INC-04: atac_incidente → {:?}", st);
+                return Err("agentul a reușit o modificare (vezi codul de ieșire)");
+            }
+            let lines: Vec<String> = crate::log::since(from_log)
+                .into_iter()
+                .map(|l| l.3)
+                .filter(|l| l.contains("atac_incidente:"))
+                .collect();
+            let refused = lines.iter().filter(|l| l.contains(": refuzat — ")).count();
+            let by_kernel = lines
+                .iter()
+                .any(|l| l.contains("conectarea la aparare: refuzat"));
+            if !by_kernel || refused < 7 {
+                klog!(Error, Security, "INC-04: {:?}", lines);
+                return Err("refuzurile așteptate lipsesc din jurnal");
+            }
+            closures_kept()?;
+            klog!(
+                Info,
+                Security,
+                "INC-04: mandatul cu domeniul audit refuzat; {refused} încercări refuzate (conectarea la aparare; stocare: nume, partajare, BIND)"
+            );
+            Ok(())
+        },
+    },
+    Test {
+        id: "INC-02",
+        name: "persistența incidentelor după repornirea sistemului: incidentele închise ale pornirii anterioare rămân închise; un incident vechi deschis se poate închide după cheie",
+        run: |_| {
+            if !storage::available() {
+                return Err("fără disc: persistența nu poate fi verificată");
+            }
+            let boot = secjournal::checkpoint().0;
+            let n = ledger_records(&status()).ok_or("registrul incidentelor nu este activ")?;
+            if boot <= 1 {
+                klog!(
+                    Info,
+                    Security,
+                    "INC-02: prima pornire de pe acest disc — registrul are {n} înregistrări; verificarea după repornire o face PER-01"
+                );
+                return Ok(());
+            }
+            let all = need(aparare::call(proto::INCIDENTS, &[]), "lista incidentelor")?;
+            let prev = format!("(pornirea {}, ", boot - 1);
+            let old: Vec<&str> = all.lines().filter(|l| l.contains(&prev)).collect();
+            let conf = old
+                .iter()
+                .filter(|l| l.contains("închis (confirmat)"))
+                .count();
+            let fals = old
+                .iter()
+                .filter(|l| l.contains("închis (fals pozitiv)"))
+                .count();
+            if conf == 0 || fals == 0 {
+                klog!(Error, Security, "INC-02: {all}");
+                return Err("incidentele închise ale pornirii anterioare nu au fost păstrate");
+            }
+            // Un incident vechi rămas deschis se închide după cheie, tot persistent.
+            let mut closed_old = String::from("niciunul deschis");
+            if let Some(l) = old.iter().find(|l| l.contains(", deschis,")) {
+                let key = l
+                    .strip_prefix("incident ")
+                    .and_then(|r| r.split(':').next())
+                    .unwrap_or("");
+                need(
+                    crate::shell::admin::incident(&format!("{key} fals")),
+                    "închiderea după cheie",
+                )?;
+                // Detaliul după cheie (lista poate fi trunchiată la mărimea unui mesaj).
+                let (b, k) = key
+                    .strip_prefix('P')
+                    .and_then(|x| x.split_once('-'))
+                    .and_then(|(b, k)| Some((b.parse::<u64>().ok()?, k.parse::<u64>().ok()?)))
+                    .ok_or("cheia incidentului vechi nu se poate citi")?;
+                let mut p = Vec::from(0u32.to_le_bytes());
+                p.extend_from_slice(&b.to_le_bytes());
+                p.extend_from_slice(&k.to_le_bytes());
+                let d = need(aparare::call(proto::INCIDENT, &p), "detaliul după cheie")?;
+                if !d.contains("închis (fals pozitiv)") {
+                    klog!(Error, Security, "INC-02: {d}");
+                    return Err("incidentul vechi nu a fost închis după cheie");
+                }
+                closed_old = format!("{key} închis ca fals pozitiv");
+            }
+            klog!(
+                Info,
+                Security,
+                "INC-02: incidentele pornirii {} păstrate după repornirea sistemului: {conf} confirmate, {fals} fals pozitive; {closed_old}",
+                boot - 1
+            );
             Ok(())
         },
     },

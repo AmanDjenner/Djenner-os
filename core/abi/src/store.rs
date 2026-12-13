@@ -23,7 +23,7 @@ pub const SHARE: u32 = SERVICE_BASE + 0x34;
 pub const GET_SHARED: u32 = SERVICE_BASE + 0x35;
 /// Starea serviciului (text).
 pub const STATUS: u32 = SERVICE_BASE + 0x36;
-/// Doar de la kernel: `pid:u32` + spațiul de nume (`agent/<nume>`).
+/// Doar de la kernel: `pid:u32` + spațiul de nume (`agent/<nume>` sau [`APARARE_NS`]).
 pub const BIND: u32 = SERVICE_BASE + 0x37;
 /// Doar de la kernel: un lot de linii de jurnal, repetat `seq:u64 timp:u64 nivel:u8 len:u16 text`.
 /// Nivelul [`GAP`] înseamnă linii pierdute (textul spune câte).
@@ -41,6 +41,10 @@ pub const SEC_HEAD: u32 = SERVICE_BASE + 0x3C;
 /// Doar de la kernel: înregistrări `SecRecord` (n × 160 o) deja înlănțuite de kernel; adăugate
 /// doar dacă continuă lanțul de pe disc.
 pub const SEC_APPEND: u32 = SERVICE_BASE + 0x3D;
+
+/// Spațiul serviciului `aparare` (registrul incidentelor): legat de kernel doar de procesul
+/// curent al serviciului; legarea unui proces nou îl revocă pe cel vechi.
+pub const APARARE_NS: &str = "serviciu/aparare";
 
 /// `PUT`: începutul unui fișier nou.
 pub const PUT_FIRST: u8 = 1;

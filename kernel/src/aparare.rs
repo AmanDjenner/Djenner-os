@@ -54,14 +54,24 @@ static S: SpinLock<Supervisor> = SpinLock::new(Supervisor {
 });
 
 fn caps() -> Vec<Cap> {
-    alloc::vec![
+    let mut v = alloc::vec![
         Cap::new(ObjectKind::AuditLog, 0, Rights::READ | Rights::APPEND),
         Cap::new(ObjectKind::Containment, 0, Rights::MANAGE),
-    ]
+    ];
+    // Handle 4: clientul serviciului `stocare` (registrul incidentelor, P1). Spațiul de nume îl
+    // leagă kernelul de PID-ul acestui proces (`storage::bind_service`), nu serviciul însuși.
+    if let Some(c) = services::client_cap("stocare") {
+        ipc::retain(&c);
+        v.push(c);
+    }
+    v
 }
 
 fn spawn() -> Result<TaskId, ErrorCode> {
     let pid = services::register("aparare", "aparare", Domain::AuditLog, caps())?;
+    // Identitatea pentru stocare: doar acest PID (dat de kernel) scrie registrul incidentelor;
+    // legarea revocă procesul anterior al serviciului.
+    crate::storage::bind_service(pid, djenner_abi::store::APARARE_NS);
     let auto = {
         let mut s = S.lock();
         s.pid = pid;

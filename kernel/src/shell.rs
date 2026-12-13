@@ -145,7 +145,7 @@ const COMMANDS: &[(&str, &str)] = &[
         "incidentele deschise și închise (serviciul aparare)",
     ),
     (
-        "incident <ID> [inchide|fals]",
+        "incident <ID|P<pornire>-<cheie>> [inchide|fals]",
         "detaliul unui incident / închiderea lui (confirmat sau fals pozitiv)",
     ),
     (

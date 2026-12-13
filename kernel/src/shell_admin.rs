@@ -1788,19 +1788,34 @@ pub fn incidents() -> Result<(), String> {
 
 /// `incident <ID> [inchide|fals]`.
 pub fn incident(arg: &str) -> Result<(), String> {
-    let usage = "folosire: incident <ID> [inchide|fals]";
+    let usage = "folosire: incident <ID | P<pornire>-<cheie>> [inchide|fals]";
     let words: Vec<&str> = arg.split_whitespace().collect();
-    let id: u32 = words
-        .first()
-        .and_then(|w| w.parse().ok())
-        .ok_or_else(|| usage.to_string())?;
+    let first = words.first().ok_or_else(|| usage.to_string())?;
+    // `P<pornire>-<cheie>`: un incident din registrul persistent (altă pornire).
+    let key = first.strip_prefix('P').and_then(|k| {
+        let (b, s) = k.split_once('-')?;
+        Some((b.parse::<u64>().ok()?, s.parse::<u64>().ok()?))
+    });
+    let id: u32 = match key {
+        Some(_) => 0,
+        None => first.parse().map_err(|_| usage.to_string())?,
+    };
+    let with_key = |mut p: Vec<u8>| {
+        if let Some((b, k)) = key {
+            p.extend_from_slice(&b.to_le_bytes());
+            p.extend_from_slice(&k.to_le_bytes());
+        }
+        p
+    };
     let text = match words.get(1..).unwrap_or(&[]) {
-        [] => crate::aparare::call(djenner_abi::secev::aparare::INCIDENT, &id.to_le_bytes())?,
+        [] => crate::aparare::call(
+            djenner_abi::secev::aparare::INCIDENT,
+            &with_key(id.to_le_bytes().to_vec()),
+        )?,
         [w] if *w == "inchide" || *w == "fals" => {
-            let mut p = [0u8; 5];
-            p[..4].copy_from_slice(&id.to_le_bytes());
-            p[4] = u8::from(*w == "fals");
-            crate::aparare::call(djenner_abi::secev::aparare::CLOSE, &p)?
+            let mut p = id.to_le_bytes().to_vec();
+            p.push(u8::from(*w == "fals"));
+            crate::aparare::call(djenner_abi::secev::aparare::CLOSE, &with_key(p))?
         }
         _ => return Err(usage.to_string()),
     };

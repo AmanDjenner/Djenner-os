@@ -50,6 +50,27 @@ pub fn bind(pid: scheduler::TaskId, mandate_id: u64) {
     }
 }
 
+/// Leagă un serviciu de sistem de spațiul lui (`serviciu/<nume>`). Trimis imediat după
+/// pornirea serviciului; până la sosire, `stocare` îi refuză cererile (serviciul reîncearcă).
+pub fn bind_service(pid: scheduler::TaskId, ns: &str) {
+    if !available() {
+        return;
+    }
+    let mut p = Vec::with_capacity(4 + ns.len());
+    p.extend_from_slice(&(pid as u32).to_le_bytes());
+    p.extend_from_slice(ns.as_bytes());
+    let sent = services::client_cap("stocare")
+        .ok_or(djenner_abi::error::ErrorCode::NotFound)
+        .and_then(|c| crate::ipc::post(c, store::BIND, &p));
+    if sent.is_err() {
+        klog!(
+            Warn,
+            Services,
+            "stocare: legarea serviciului {pid} de {ns} a eșuat"
+        );
+    }
+}
+
 /// Spațiul de stocare al unui mandat (pentru mesajele consolei).
 pub fn namespace_of(mandate_id: u64) -> String {
     let name = mandate::info(mandate_id)
