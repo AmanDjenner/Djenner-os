@@ -18,6 +18,7 @@ mod computetests;
 mod console;
 mod consoletests;
 mod contain;
+mod control;
 mod gdt;
 mod interrupts;
 mod ipc;
@@ -31,6 +32,7 @@ mod pci;
 mod pit;
 mod process;
 mod qemu;
+mod regtests;
 mod scheduler;
 mod secjournal;
 mod sectests;
@@ -136,6 +138,14 @@ pub extern "sysv64" fn kernel_entry(info: *const BootInfo) -> ! {
     storage::wait_ready();
     storage::security_init();
     storage::start();
+    if let Err(e) = control::start_registry() {
+        klog!(
+            Error,
+            Services,
+            "registrul agenților nu a pornit: {}",
+            e.description_ro()
+        );
+    }
     paznic::start();
     klog!(
         Info,
@@ -158,6 +168,7 @@ pub extern "sysv64" fn kernel_entry(info: *const BootInfo) -> ! {
             aitests::TESTS,
             computetests::TESTS,
             sectests::TESTS,
+            regtests::TESTS,
         ],
     );
     finish(ok)

@@ -25,6 +25,16 @@ boot() {
   grep -E "toate cele [0-9]+ teste trec" "$log" | tail -1
 }
 
+refute() {
+  local log="$TARGET_DIR/persist-$1.log" what="$2" pattern="$3"
+  if grep -qE "$pattern" "$log"; then
+    grep -E "$pattern" "$log" | head -3
+    fail "pornirea $1: $what"
+  else
+    echo "  ✓ $1: nu apare: $what"
+  fi
+}
+
 expect() {
   local log="$TARGET_DIR/persist-$1.log" what="$2" pattern="$3"
   if grep -qE "$pattern" "$log"; then
@@ -35,6 +45,7 @@ expect() {
 }
 
 boot 1 1
+refute 1 "copia pe disc a jurnalului de securitate s-a oprit" "jurnalul de securitate nu mai poate fi scris pe disc"
 expect 1 "disc nou formatat DJFS" "stocare: disc gol; îl formatez DJFS"
 expect 1 "prima pornire de pe disc" "pornirea nr\. 1 de pe acest disc"
 expect 1 "agent nou fără memorie" "agent_ai: memorie persistentă goală"
@@ -75,4 +86,5 @@ expect 2 "jurnal de securitate nou, verificat după carantină" "SEC-05: jurnal 
 python3 "$ROOT/scripts/djfs-sec.py" verifica "$IMG" "$TARGET_DIR/persist-2.log" \
   || fail "jurnalul de securitate al pornirii 2 nu se verifică extern"
 echo "  ✓ jurnalul de securitate al pornirii 2: verificat extern, sigiliul final pe disc"
+refute 2 "copia pe disc a jurnalului de securitate s-a oprit" "jurnalul de securitate nu mai poate fi scris pe disc"
 echo "REZULTAT: PER-01 trece — persistență după repornire și integritate verificate"

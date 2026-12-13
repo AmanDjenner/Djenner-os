@@ -103,13 +103,6 @@ pub fn info(id: TaskId) -> Option<Info> {
     })
 }
 
-/// Înregistrează părintele unui proces creat prin syscall.
-pub fn set_parent(child: TaskId, parent: TaskId) {
-    if let Some(p) = PROCS.lock().get_mut(&child) {
-        p.parent = Some(parent);
-    }
-}
-
 static PROCS: SpinLock<BTreeMap<TaskId, Process>> = SpinLock::new(BTreeMap::new());
 
 /// Numele programelor din imaginea de boot.
@@ -170,6 +163,17 @@ fn load(pml4: u64, image: &[u8]) -> Result<u64, ErrorCode> {
 /// Pornește programul `name` din imaginea de boot, cu capabilitățile `caps`
 /// (handle-urile 1, 2, ... în ordine) și, opțional, sub mandatul `mandate`.
 pub fn spawn(name: &str, caps: Vec<Cap>, mandate_id: Option<u64>) -> Result<TaskId, ErrorCode> {
+    spawn_child(name, caps, mandate_id, None)
+}
+
+/// Ca [`spawn`], cu părintele cunoscut înainte ca procesul să ruleze (pentru registrul
+/// agenților, care primește identitatea completă înaintea primei instrucțiuni a agentului).
+pub fn spawn_child(
+    name: &str,
+    caps: Vec<Cap>,
+    mandate_id: Option<u64>,
+    parent: Option<TaskId>,
+) -> Result<TaskId, ErrorCode> {
     let &(pname, image) = programs::PROGRAMS
         .iter()
         .find(|(n, _)| *n == name)
@@ -206,7 +210,7 @@ pub fn spawn(name: &str, caps: Vec<Cap>, mandate_id: Option<u64>) -> Result<Task
             status: Status::Running,
             mandate: mandate_id,
             saw_ring3: false,
-            parent: None,
+            parent,
             started_ns: crate::time::uptime_ns(),
             devices: Vec::new(),
         },
@@ -219,6 +223,8 @@ pub fn spawn(name: &str, caps: Vec<Cap>, mandate_id: Option<u64>) -> Result<Task
     }
     klog!(Info, Services, "proces {id} „{pname}” pornit în inelul 3");
     if let Some(m) = mandate_id {
+        // Înainte de prima instrucțiune a agentului: registrul îl cunoaște deja.
+        crate::control::agent_up(id);
         crate::secjournal::event_m(
             djenner_abi::secev::EventKind::ProcSpawn,
             djenner_abi::secev::Severity::Info,
@@ -317,6 +323,9 @@ pub fn terminate(id: TaskId, status: Status) {
     };
     let lvl_err = matches!(status, Status::Faulted(_));
     let name = name_of(id).unwrap_or("?");
+    if m.is_some() {
+        crate::control::agent_down(id, &what);
+    }
     if lvl_err || m.is_some() {
         crate::secjournal::event_m(
             if lvl_err {

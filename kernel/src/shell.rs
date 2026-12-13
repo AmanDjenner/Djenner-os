@@ -128,6 +128,10 @@ const COMMANDS: &[(&str, &str)] = &[
         "suspendă un agent (reversibil), independent de aparare",
     ),
     ("elibereaza <PID>", "scoate un agent din carantină"),
+    (
+        "registru",
+        "registrul agenților: identitate, stare, consum (sursa: kernelul)",
+    ),
     ("Agenți AI (model local)", ""),
     ("agent nou", "model + mandat + sarcină → pornește agent_ai"),
     ("agenti", "agenții care rulează"),
@@ -428,6 +432,7 @@ pub fn execute(line: &str) -> bool {
         "verifica" if arg == "jurnal" => report(admin::sec_verify()),
         "sigiliu" => report(admin::sec_seal()),
         "carantina" => report(admin::quarantine(arg)),
+        "registru" => report(admin::registry()),
         "elibereaza" => report(admin::release(arg)),
         "jurnal" if arg.starts_with("disc") => {
             report(admin::disk_journal(arg.trim_start_matches("disc")))

@@ -37,14 +37,18 @@ pub fn register(
     domain: Domain,
     extra: Vec<Cap>,
 ) -> Result<TaskId, ErrorCode> {
-    let (client, server) = ipc::channel_create();
-    let server_cap = crate::cap::remove(server)?;
+    // Capătul client stă în spațiul task-ului 0, chiar dacă serviciul e (re)pornit dintr-un
+    // alt fir al kernelului (ex. `sec-paznic`).
+    let (client_cap, server_cap) = ipc::channel_caps();
+    let client = crate::cap::insert_for(0, client_cap);
     let mut caps = alloc::vec![server_cap];
     caps.extend(extra);
     let pid = match process::spawn(program, caps, None) {
         Ok(p) => p,
         Err(e) => {
-            let _ = ipc::close(client);
+            if let Ok(c) = crate::cap::remove_in(0, client) {
+                ipc::release(&c);
+            }
             return Err(e);
         }
     };
@@ -52,7 +56,9 @@ pub fn register(
     if let Some(old) = reg.iter().position(|e| e.name == name) {
         let e = reg.remove(old);
         drop(reg);
-        let _ = ipc::close(e.client);
+        if let Ok(c) = crate::cap::remove_in(0, e.client) {
+            ipc::release(&c);
+        }
         reg = REGISTRY.lock();
     }
     reg.push(Entry {
@@ -197,7 +203,8 @@ pub fn client_cap(name: &str) -> Option<crate::cap::Cap> {
         .iter()
         .find(|e| e.name == name)
         .map(|e| e.client)?;
-    crate::cap::get(client).ok()
+    // Capetele client stau în spațiul task-ului 0, oricare ar fi firul kernelului apelant.
+    crate::cap::get_in(0, client).ok()
 }
 
 /// Statisticile întoarse de syscall-ul `SystemInfo`.

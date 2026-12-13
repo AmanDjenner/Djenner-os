@@ -87,6 +87,7 @@ pub fn quarantine(by: TaskId, target: u64, incident: u64) -> Result<(), ErrorCod
     let m = check_target(by, target, Action::Quarantine as u64)?;
     QUARANTINED.lock().insert(target, incident);
     scheduler::set_paused(target, true);
+    crate::control::agent_state(target);
     scheduler::request_resched();
     let who = if by == 0 { "consola" } else { "aparare" };
     kannounce!(
@@ -121,6 +122,7 @@ pub fn release(by: TaskId, target: u64) -> Result<(), ErrorCode> {
     if active {
         scheduler::set_paused(target, false);
     }
+    crate::control::agent_state(target);
     kannounce!(
         Info,
         Security,

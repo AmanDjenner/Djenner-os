@@ -545,8 +545,7 @@ fn handle(pid: TaskId, call: Syscall, a: [u64; 6]) -> Result<u64, ErrorCode> {
             for h in &handles[..ncaps] {
                 moved.push(cap::remove(*h)?);
             }
-            let child = process::spawn(name, moved, child_mandate)?;
-            process::set_parent(child, pid);
+            let child = process::spawn_child(name, moved, child_mandate, Some(pid))?;
             let th = cap::insert(cap::Cap::new(
                 ObjectKind::Task,
                 child,

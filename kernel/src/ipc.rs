@@ -85,6 +85,17 @@ pub fn channel_create() -> (Handle, Handle) {
     (ha, hb)
 }
 
+/// Un canal nou, cu capetele ca valori (fără spațiu de capabilități): `(client, server)`.
+/// Apelantul le plasează (`cap::insert_for`) sau le eliberează cu [`release`].
+pub fn channel_caps() -> (Cap, Cap) {
+    let (a, b) = create_pair();
+    let rights = Rights::SEND | Rights::RECV | Rights::GRANT;
+    (
+        Cap::new(ObjectKind::Channel, a as u64, rights),
+        Cap::new(ObjectKind::Channel, b as u64, rights),
+    )
+}
+
 fn add_ref(object: u64) {
     if let Some(Some(ep)) = ENDPOINTS.lock().get_mut(object as usize) {
         ep.refs += 1;

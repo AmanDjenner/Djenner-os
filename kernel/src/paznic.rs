@@ -12,6 +12,7 @@ const PERIOD_NS: u64 = 100_000_000;
 fn run() {
     loop {
         crate::secjournal::tick();
+        crate::control::tick();
         scheduler::sleep_until(time::uptime_ns() + PERIOD_NS);
     }
 }

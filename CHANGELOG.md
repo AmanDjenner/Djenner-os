@@ -22,6 +22,18 @@ Doar ce a fost verificat apare ca „gata”. Detaliile testelor: docs/TESTING.m
 * `scripts/djfs-sec.py`: verificator extern; PER-01 extins cu trunchiere și modificare.
 * Limitare cunoscută: lanțul nu are cheie (HMAC); o copie de pe disc rescrisă integral e
   detectată doar comparând cu sigiliile de pe serial (propunerea P1 așteaptă aprobare).
+### Etapa B: registrul agenților (ADR-0016 §3)
+* Serviciul `registru` (inelul 3): identitatea, mandatul, starea, părintele, nodul, spațiul de
+  stocare și consumul fiecărui agent; sursa adevărului e kernelul (expeditor 0). Agenții:
+  doar `WHOAMI` și `DISCOVER` (fără consumul altora); orice scriere a lor e refuzată și
+  raportată în jurnalul de securitate. DACP neschimbat.
+* Kernel: planul de control (`control.rs`) — înregistrarea trimisă **înainte** de prima
+  instrucțiune a agentului, părintele cunoscut la creare, stările (pauză, carantină, oprire),
+  consumul la 1 s; `registru` căzut e repornit de kernel și reprimește agenții activi.
+* Corecturi găsite de teste: capetele client ale serviciilor stau mereu în spațiul task-ului 0
+  (repornirea dintr-un alt fir le punea în spațiul greșit); copia pe disc a jurnalului de
+  securitate e trimisă de un singur fir odată, cu resincronizare după un răspuns pierdut.
+* Consolă: `registru`.
 
 ## v0.4.0 — 2026-12-13 (verificat în QEMU: 69 de teste T3, PER-01, IMG-01)
 ### Etapa A: stocare persistentă (ADR-0013, ADR-0014)

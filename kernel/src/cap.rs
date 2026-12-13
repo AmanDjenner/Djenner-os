@@ -121,9 +121,12 @@ pub fn check(h: Handle, kind: ObjectKind, needed: Rights) -> Result<Cap, ErrorCo
 
 /// Scoate capabilitatea din spațiul task-ului curent și o întoarce.
 pub fn remove(h: Handle) -> Result<Cap, ErrorCode> {
-    with_slot(scheduler::current_id(), h, |s| {
-        s.take().expect("slot verificat")
-    })
+    remove_in(scheduler::current_id(), h)
+}
+
+/// Ca [`remove`], în spațiul lui `task`.
+pub fn remove_in(task: TaskId, h: Handle) -> Result<Cap, ErrorCode> {
+    with_slot(task, h, |s| s.take().expect("slot verificat"))
 }
 
 /// Creează în spațiul lui `to` un handle nou către obiectul lui `h` (din spațiul

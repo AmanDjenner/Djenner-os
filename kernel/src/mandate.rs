@@ -733,6 +733,7 @@ pub fn pause(id: u64) -> Result<usize, ErrorCode> {
             if scheduler::set_paused(p, true) {
                 n += 1;
             }
+            crate::control::agent_state(p);
         }
     }
     kannounce!(
@@ -767,6 +768,7 @@ pub fn resume(id: u64) -> Result<usize, ErrorCode> {
         };
         for p in members {
             // Un proces în carantină rămâne suspendat până la `elibereaza` (ADR-0016 §5).
+            crate::control::agent_state(p);
             if crate::contain::is_quarantined(p) {
                 continue;
             }

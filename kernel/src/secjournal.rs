@@ -404,6 +404,24 @@ pub fn persisted(seq: u64) {
     j.persisted = j.persisted.max(seq);
 }
 
+/// Resincronizare după un răspuns pierdut (timeout): capătul raportat de `stocare` pentru
+/// pornirea curentă. Dacă e hash-ul unei înregistrări din memorie, ea și cele dinainte sunt pe
+/// disc. Întoarce `true` dacă s-a găsit.
+pub fn resync(boot: u64, seq: u64, head: &[u8; 32]) -> bool {
+    let mut j = J.lock();
+    if j.chain.map(|c| c.boot) != Some(boot) {
+        return false;
+    }
+    let found = j.ring.iter().any(|b| {
+        u64::from_le_bytes(b[..8].try_into().unwrap_or([0; 8])) == seq
+            && &djenner_sec::chain::record_hash(b) == head
+    });
+    if found {
+        j.persisted = j.persisted.max(seq);
+    }
+    found
+}
+
 /// `stocare` a refuzat lotul: dezactivăm copia (altfel am repeta la nesfârșit) și raportăm.
 pub fn disk_failed(why: &str) {
     J.lock().disk = false;

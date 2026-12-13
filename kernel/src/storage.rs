@@ -149,6 +149,26 @@ fn journal_thread() {
 /// cu confirmare: `stocare` le acceptă doar dacă continuă lanțul de pe disc).
 pub fn flush_security() -> usize {
     let Some(cap) = *CLIENT.lock() else { return 0 };
+    // Un singur expeditor odată (firul `jurnal-disc` și oprirea): altfel același lot ar fi
+    // trimis de două ori, iar al doilea ar fi refuzat (pe drept) de `stocare`.
+    let end = time::uptime_ns() + 10_000_000_000;
+    while SEC_BUSY
+        .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+        .is_err()
+    {
+        if time::uptime_ns() > end {
+            return 0;
+        }
+        scheduler::sleep_until(time::uptime_ns() + 5_000_000);
+    }
+    let n = flush_security_locked(cap);
+    SEC_BUSY.store(false, Ordering::Release);
+    n
+}
+
+static SEC_BUSY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+fn flush_security_locked(cap: crate::cap::Cap) -> usize {
     let mut total = 0;
     for _ in 0..64 {
         let Some((batch, last)) = crate::secjournal::disk_batch(25) else {
@@ -165,7 +185,20 @@ pub fn flush_security() -> usize {
                 crate::secjournal::persisted(last);
                 total += batch.len() / djenner_abi::secev::RECORD_SIZE;
             }
-            // Coadă plină sau serviciu ocupat: reîncercăm la următoarea trecere.
+            // Răspuns pierdut: lotul poate fi deja pe disc. Ne resincronizăm cu capătul
+            // copiei înainte de a retrimite.
+            Err(djenner_abi::error::ErrorCode::Timeout) => {
+                if let Ok(b) = call(store::SEC_HEAD, &[])
+                    && b.len() >= 48
+                {
+                    let mut h = [0u8; 32];
+                    h.copy_from_slice(&b[16..48]);
+                    let u = |o: usize| u64::from_le_bytes(b[o..o + 8].try_into().unwrap_or([0; 8]));
+                    crate::secjournal::resync(u(0), u(8), &h);
+                }
+                break;
+            }
+            // Coadă plină: reîncercăm la următoarea trecere.
             Err(_) => break,
         }
     }

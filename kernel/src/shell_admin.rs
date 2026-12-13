@@ -1632,3 +1632,12 @@ pub fn release(arg: &str) -> Result<(), String> {
     let pid = parse_id(arg, "elibereaza <PID>")?;
     crate::contain::release(0, pid).map_err(|_| "procesul nu este în carantină".to_string())
 }
+
+/// `registru`: registrul agenților (serviciul `registru`).
+pub fn registry() -> Result<(), String> {
+    let b = services::call_bytes("registru", djenner_abi::registry::LIST, &[])?;
+    for l in String::from_utf8_lossy(&b).lines() {
+        say!(console::WHITE, "  {l}\n");
+    }
+    Ok(())
+}
