@@ -10,9 +10,11 @@
 extern crate alloc;
 
 mod aitests;
+mod aparare;
 mod apic;
 mod arch;
 mod cap;
+mod cdetests;
 mod cluster;
 mod computetests;
 mod console;
@@ -138,6 +140,15 @@ pub extern "sysv64" fn kernel_entry(info: *const BootInfo) -> ! {
     if let Err(e) = services::start() {
         panic!("serviciile nu au pornit: {}", e.description_ro());
     }
+    // Monitorizarea deterministă (ADR-0012 §3); oprirea de urgență nu depinde de ea.
+    if let Err(e) = aparare::start() {
+        klog!(
+            Error,
+            Security,
+            "serviciul aparare nu a pornit: {}",
+            e.description_ro()
+        );
+    }
     storage::wait_ready();
     storage::security_init();
     storage::start();
@@ -182,6 +193,7 @@ pub extern "sysv64" fn kernel_entry(info: *const BootInfo) -> ! {
             regtests::TESTS,
             restests::TESTS,
             gwtests::TESTS,
+            cdetests::TESTS,
         ],
     );
     finish(ok)

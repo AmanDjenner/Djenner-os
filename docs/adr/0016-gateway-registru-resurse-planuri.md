@@ -102,6 +102,17 @@ Numele `ai` rămâne (compatibilitate ADR-0011/0015: `CHAT`, `SYSTEM`, `CLOSE`, 
   prin capabilitatea `Containment`; răspunsul automat e **dezactivat implicit** (doar
   recomandări); nicio acțiune ireversibilă automată.
 
+**Implementare (v0.5/E)** — serviciul `aparare` și supravegherea lui:
+* `user/programs/src/bin/aparare.rs`: handle 2 = `AuditLog` (`READ`|`APPEND`), 3 =
+  `Containment`; abonat prin `SecSubscribe`, citește prin `SecRead` la anunțul kernelului
+  (`sec-paznic`, 100 ms). Domeniul de acces: „audit” (protejat) — niciun agent nu se conectează.
+* `kernel/src/aparare.rs`: repornire la cădere (max. 5 în 60 s), politica reținută de kernel,
+  oprire/pornire de către administrator, cereri cu termen de 2 s.
+* La pornire, `aparare` reconstruiește incidentele din jurnalul din memorie; evenimentele până
+  la ultimul `ServiceDown` emis de kernel nu declanșează acțiuni și nu sunt rescrise.
+  **Limită**: închiderile incidentelor nu se păstrează după repornire; incidentele nu sunt
+  persistente pe disc.
+
 ## Consecințe
 * Două servicii noi în TCB-ul planului de control (`registru`, `resurse`); niciunul nu are
   drepturi asupra kernelului.

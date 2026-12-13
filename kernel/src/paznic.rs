@@ -13,6 +13,7 @@ fn run() {
     loop {
         crate::secjournal::tick();
         crate::control::tick();
+        crate::aparare::tick();
         scheduler::sleep_until(time::uptime_ns() + PERIOD_NS);
     }
 }

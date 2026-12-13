@@ -60,6 +60,21 @@ implicit.
 Expirarea duratei oprește automat mandatul. Verificarea o face „paznicul” kernelului, chiar
 dacă agentul nu mai face niciun syscall.
 
+### Apărare (Cyber Defense Engine, v0.5)
+| Comandă | Ce face |
+|---|---|
+| `carantina [PID]` / `elibereaza <PID>` | suspendă / reia un agent (reversibil); merge direct în kernel, și fără `aparare` |
+| `aparare` | supravegherea kernelului (proces, reporniri, politica) și starea serviciului |
+| `aparare auto da` / `aparare auto nu` | carantina automată la risc ridicat / doar recomandări (implicit) |
+| `aparare opreste` / `aparare porneste` | oprește CDE (fără repornire automată) / îl pornește din nou |
+| `incidente` | incidentele: risc, stare, subiect, detectoare, recomandare și dacă s-a aplicat |
+| `incident <ID>` | faptele, dovezile (numerele din jurnalul de securitate), acțiunile |
+| `incident <ID> inchide` / `incident <ID> fals` | închiderea: confirmat / fals pozitiv |
+
+`aparare` doar recomandă sau, dacă administratorul permite, pune în carantină. Oprirea unui
+mandat rămâne comanda `opreste <ID>`; ea, `pauza` și carantina din consolă nu depind de
+`aparare` (cererile către el au un termen de 2 s, ca un serviciu blocat să nu blocheze consola).
+
 ## Asistentul `mandat nou`
 | Întrebare | Implicit | Note |
 |---|---|---|

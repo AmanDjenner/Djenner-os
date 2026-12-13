@@ -1733,3 +1733,59 @@ pub fn registry() -> Result<(), String> {
     }
     Ok(())
 }
+
+fn print_lines(text: &str) {
+    for l in text.lines() {
+        say!(console::WHITE, "  {l}\n");
+    }
+}
+
+/// `aparare [auto da|nu | opreste | porneste]` (ADR-0012 §8).
+pub fn defense(arg: &str) -> Result<(), String> {
+    let usage = "folosire: aparare [auto da|nu | opreste | porneste]";
+    let words: Vec<&str> = arg.split_whitespace().collect();
+    let text = match words.as_slice() {
+        [] => {
+            say!(console::WHITE, "  {}\n", crate::aparare::supervision());
+            crate::aparare::call(djenner_abi::secev::aparare::STATUS, &[])?
+        }
+        ["auto", "da"] => crate::aparare::set_auto(true)?,
+        ["auto", "nu"] => crate::aparare::set_auto(false)?,
+        ["opreste"] => crate::aparare::stop_service()?,
+        ["porneste"] => crate::aparare::start_service()?,
+        _ => return Err(usage.to_string()),
+    };
+    print_lines(&text);
+    Ok(())
+}
+
+/// `incidente`.
+pub fn incidents() -> Result<(), String> {
+    print_lines(&crate::aparare::call(
+        djenner_abi::secev::aparare::INCIDENTS,
+        &[],
+    )?);
+    Ok(())
+}
+
+/// `incident <ID> [inchide|fals]`.
+pub fn incident(arg: &str) -> Result<(), String> {
+    let usage = "folosire: incident <ID> [inchide|fals]";
+    let words: Vec<&str> = arg.split_whitespace().collect();
+    let id: u32 = words
+        .first()
+        .and_then(|w| w.parse().ok())
+        .ok_or_else(|| usage.to_string())?;
+    let text = match words.get(1..).unwrap_or(&[]) {
+        [] => crate::aparare::call(djenner_abi::secev::aparare::INCIDENT, &id.to_le_bytes())?,
+        [w] if *w == "inchide" || *w == "fals" => {
+            let mut p = [0u8; 5];
+            p[..4].copy_from_slice(&id.to_le_bytes());
+            p[4] = u8::from(*w == "fals");
+            crate::aparare::call(djenner_abi::secev::aparare::CLOSE, &p)?
+        }
+        _ => return Err(usage.to_string()),
+    };
+    print_lines(&text);
+    Ok(())
+}

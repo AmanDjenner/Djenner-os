@@ -1,5 +1,12 @@
 # Detecție și răspuns (proiectare)
 
+> **Stare v0.5 (etapa E)** — implementat și verificat în QEMU (CDE-01, ATK-01, SEC-E01,
+> SEC-E02): serviciul `aparare` cu detectoarele D1, D2, D4, D5, D9, D10, D11, D12, D15 (§2),
+> scorul de risc (§3) și treptele 0, 1 și 3 ale scării de răspuns (§4): observare, alertă,
+> carantină — automată doar dacă administratorul o activează. **Neimplementat**: liniile de
+> bază (§1), detectoarele fără surse de evenimente (D3, D6–D8, D13, D14), limitarea, izolarea
+> de rețea, revocarea, expirarea carantinei, rolul AI (§5), învățarea (§6).
+
 ## 1. Linii de bază
 Pentru fiecare **program** (nume + hash ELF) și fiecare **mandat**: rate pe ferestre de 10 s,
 1 min și 1 h (medie mobilă exponențială + abatere), pentru: syscall-uri refuzate, acțiuni de

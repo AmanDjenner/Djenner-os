@@ -152,8 +152,25 @@ pub static TESTS: &[Test] = &[
             {
                 return Err("syscall-urile necunoscute nu apar");
             }
-            if ev.iter().any(|r| r.source != Source::Kernel) {
-                return Err("un eveniment de kernel are altă sursă");
+            // Fiecare eveniment de tip rezervat kernelului are sursa „kernel”. Din etapa E,
+            // în aceeași fereastră pot apărea constatări ale serviciilor (ex. incidentul deschis
+            // de `aparare` despre agentul ostil): acceptate doar pentru tipurile care se pot
+            // adăuga, doar de la un serviciu de sistem (fără mandat), niciodată de la procesele
+            // testate.
+            for r in &ev {
+                match r.source {
+                    Source::Kernel => {}
+                    Source::Service => {
+                        let author = r.args[3];
+                        if !r.kind.appendable()
+                            || author == pid
+                            || author == bad
+                            || process::mandate_of(author).is_some()
+                        {
+                            return Err("un eveniment de kernel are altă sursă");
+                        }
+                    }
+                }
             }
             Ok(())
         },

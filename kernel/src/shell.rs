@@ -129,6 +129,26 @@ const COMMANDS: &[(&str, &str)] = &[
     ),
     ("elibereaza <PID>", "scoate un agent din carantină"),
     (
+        "aparare",
+        "monitorizarea deterministă (CDE): stare, supraveghere, politică",
+    ),
+    (
+        "aparare auto da|nu",
+        "carantină automată la risc ridicat (implicit: nu, doar recomandări)",
+    ),
+    (
+        "aparare opreste|porneste",
+        "oprește / pornește CDE (oprirea de urgență nu depinde de el)",
+    ),
+    (
+        "incidente",
+        "incidentele deschise și închise (serviciul aparare)",
+    ),
+    (
+        "incident <ID> [inchide|fals]",
+        "detaliul unui incident / închiderea lui (confirmat sau fals pozitiv)",
+    ),
+    (
         "registru",
         "registrul agenților: identitate, stare, consum (sursa: kernelul)",
     ),
@@ -447,6 +467,9 @@ pub fn execute(line: &str) -> bool {
         "carantina" => report(admin::quarantine(arg)),
         "registru" => report(admin::registry()),
         "elibereaza" => report(admin::release(arg)),
+        "aparare" => report(admin::defense(arg)),
+        "incidente" => report(admin::incidents()),
+        "incident" => report(admin::incident(arg)),
         "jurnal" if arg.starts_with("disc") => {
             report(admin::disk_journal(arg.trim_start_matches("disc")))
         }

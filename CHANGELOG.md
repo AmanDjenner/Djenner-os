@@ -67,6 +67,29 @@ Doar ce a fost verificat apare ca „gata”. Detaliile testelor: docs/TESTING.m
 * Verificat: QEMU 87/87 (de două ori la rând), check.sh, IMG-01 (cd, disc-brut), PER-01.
 * Limitări: paza acoperă doar punctele cunoscute de kernel; legătura gateway → nod nu e
   autentificată (v0.6); `STATUS`/`BACKENDS` rămân sincrone.
+### Etapa E: serviciul `aparare` (ADR-0012 §3, §5, §8; ADR-0016 §5)
+* Serviciul `aparare` (inelul 3, domeniul protejat „audit”): abonatul jurnalului de securitate;
+  detectoarele deterministe și incidentele din `core/sec` (fără AI, fără rețea); fiecare
+  incident deschis/escaladat e scris în jurnal (`Incident`) și anunțat la consolă, cu faptele,
+  dovezile (numerele înregistrărilor) și recomandarea.
+* Răspunsul automat e **dezactivat implicit** (doar recomandări). Activat de administrator,
+  aplică automat **doar carantina** (reversibilă, prin `Containment`, verificată de kernel);
+  oprirea unui mandat/proces rămâne decizia administratorului; nicio acțiune nu vine de la AI.
+* Kernel (`aparare.rs`): supravegherea din `sec-paznic` — `aparare` căzut e repornit
+  (`ServiceDown`/`ServiceRestarted` în jurnal), cel mult 5 ori în 60 s; politica e păstrată de
+  kernel și retrimisă după repornire; cererile consolei au termen de 2 s. La repornire,
+  incidentele se reconstruiesc din jurnalul din memorie, fără acțiuni și înregistrări repetate.
+* Consolă: `aparare`, `aparare auto da|nu`, `aparare opreste|porneste`, `incidente`,
+  `incident <ID> [inchide|fals]`.
+* Simulatorul de atac `atac_sondare` (ATK-01; pornește doar sub mandat). Testele CDE-01,
+  ATK-01, SEC-E01, SEC-E02.
+* Eroare găsită de SEC-E02 și corectată: politica retrimisă din firul `sec-paznic` folosea
+  spațiul de capabilități al firului curent, nu al task-ului 0.
+* Verificat: vezi docs/TESTING.md (QEMU 91/91, check.sh, IMG-01, PER-01).
+* Limitări: închiderile incidentelor nu supraviețuiesc repornirii `aparare` (incidentele nu sunt
+  persistente); evenimentele ieșite din inelul de 4096 înainte de analiză sunt doar numărate;
+  carantina nu expiră automat (proiectul cere 10 min, neimplementat); doar detectoarele cu
+  surse de evenimente (D1, D2, D4, D5, D9–D12, D15); fără linii de bază și fără analiza AI.
 
 ## v0.4.0 — 2026-12-13 (verificat în QEMU: 69 de teste T3, PER-01, IMG-01)
 ### Etapa A: stocare persistentă (ADR-0013, ADR-0014)
