@@ -72,6 +72,9 @@ struct Ai {
     native_mops: u64,
     /// Ultima stare cunoscută a serverului de model.
     http_ok: bool,
+    /// AI dezactivat de administrator (`cmp::DISABLE`): cererile sunt refuzate explicit.
+    disabled: bool,
+    refused_disabled: u64,
     /// Gateway-ul: cererile în curs, fluxurile, evidența.
     gw: gateway::State,
 }
@@ -201,6 +204,15 @@ impl Ai {
     }
 
     fn status_text(&mut self) -> String {
+        if self.disabled {
+            // Fără nicio cerere către model.
+            return format!(
+                "ai: DEZACTIVAT de administrator — nicio cerere nu ajunge la model (refuzate \
+                 explicit: {}); detecția și răspunsul deterministe (aparare) funcționează fără AI \
+                 · server configurat {}:{} (necontactat)",
+                self.refused_disabled, self.host, self.port
+            );
+        }
         let probe = self.http("GET", "/v1/models", &[]);
         self.http_ok = probe.is_ok();
         let model = match probe {
@@ -419,6 +431,17 @@ fn dechunk(mut b: &[u8]) -> Result<Vec<u8>, String> {
 
 impl Ai {
     fn handle(&mut self, lbl: u32, sender: u32, p: &[u8], reply: Handle) {
+        if self.disabled && matches!(lbl, ai::CHAT | cmp::INFER | cmp::INFER_START) {
+            self.refused_disabled += 1;
+            return answer(
+                reply,
+                lbl,
+                false,
+                "AI dezactivat de administrator: cererea nu a fost trimisă modelului (niciun \
+                 răspuns simulat)"
+                    .as_bytes(),
+            );
+        }
         match lbl {
             label::PING => answer(reply, lbl, true, b"pong"),
             label::STATUS | ai::STATUS => {
@@ -470,11 +493,11 @@ impl Ai {
                 let t = self.usage_text();
                 answer(reply, lbl, true, t.as_bytes());
             }
-            cmp::SET_TIMEOUT => answer(
+            cmp::SET_TIMEOUT | cmp::DISABLE => answer(
                 reply,
                 lbl,
                 false,
-                "doar kernelul schimbă termenul cererilor".as_bytes(),
+                "doar kernelul (consola) schimbă termenul cererilor sau starea AI".as_bytes(),
             ),
             _ => answer(reply, lbl, false, "cerere necunoscută".as_bytes()),
         }
@@ -507,6 +530,8 @@ fn main() -> i64 {
         },
         native_mops: 0,
         http_ok: true,
+        disabled: false,
+        refused_disabled: 0,
         gw: gateway::State::default(),
     };
     // Backend-ul CPU nativ: autotestul nucleelor și performanța lor, măsurate aici, în
@@ -550,6 +575,20 @@ fn main() -> i64 {
             continue;
         }
         let call = m.header.flags.contains(MessageFlags::CALL) && n > 0;
+        if m.header.sender == 0 && m.header.label == cmp::DISABLE {
+            let off = m.payload(&buf).first().copied().unwrap_or(0) != 0;
+            s.disabled = off;
+            djenner_rt::log(if off {
+                "ai: AI dezactivat de administrator — cererile sunt refuzate explicit, modelul nu \
+                 mai e contactat"
+            } else {
+                "ai: AI reactivat de administrator"
+            });
+            if call {
+                answer(m.caps[n - 1], cmp::DISABLE, true, &[]);
+            }
+            continue;
+        }
         if m.header.sender == 0 && m.header.label == cmp::SET_TIMEOUT {
             let p = m.payload(&buf).to_vec();
             s.set_timeout(&p);

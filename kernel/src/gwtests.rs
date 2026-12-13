@@ -86,7 +86,7 @@ fn request_with(
 }
 
 /// `INFER`: (rezultat, backend, cădere, nod, text).
-fn infer(
+pub(crate) fn infer(
     prefer: Option<BackendKind>,
     required: bool,
     max_tokens: u16,

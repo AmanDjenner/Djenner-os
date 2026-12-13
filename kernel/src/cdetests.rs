@@ -220,6 +220,75 @@ fn closures_kept() -> Result<(), &'static str> {
 
 pub static TESTS: &[Test] = &[
     Test {
+        id: "NOAI-01",
+        name: "modul fără model: AI dezactivat din consolă → cereri refuzate explicit, fără răspuns simulat; detecția și răspunsul deterministe funcționează; reactivat → răspuns real",
+        run: |_| {
+            if services::pid_of("ai").is_none() {
+                return Err("serviciul ai nu rulează");
+            }
+            let restore = || {
+                let _ = crate::shell::admin::set_ai_enabled(true);
+            };
+            if crate::shell::admin::set_ai_enabled(false).is_err() {
+                return Err("AI nu a putut fi dezactivat");
+            }
+            let t0 = time::uptime_ns();
+            let refused = crate::gwtests::infer(None, false, 8, "Spune doar: da");
+            let ms = (time::uptime_ns() - t0) / 1_000_000;
+            let status = services::call("ai", djenner_abi::ai::STATUS, &[])
+                .map(|(_, t)| t)
+                .unwrap_or_default();
+            let why = match &refused {
+                Err(w) => w.clone(),
+                Ok((o, _, _, _, t)) => {
+                    restore();
+                    klog!(Error, Security, "NOAI-01: {:?} „{t}”", o);
+                    return Err("cu AI dezactivat, gateway-ul a întors un răspuns");
+                }
+            };
+            if !why.contains("AI dezactivat") || !status.contains("DEZACTIVAT") || ms > 1000 {
+                restore();
+                klog!(
+                    Error,
+                    Security,
+                    "NOAI-01: „{why}” în {ms} ms; stare „{status}”"
+                );
+                return Err("refuzul sau starea nu spun clar că AI e dezactivat");
+            }
+            // Detecția și răspunsul deterministe nu depind de model.
+            let made = make_incident("noai-01");
+            let (pid, id) = match made {
+                Ok(x) => x,
+                Err(e) => {
+                    restore();
+                    return Err(e);
+                }
+            };
+            restore();
+            sleep_ms(100);
+            let back = crate::gwtests::infer(None, false, 8, "Spune doar: da");
+            let Ok((o, _, _, _, text)) = back else {
+                klog!(
+                    Error,
+                    Security,
+                    "NOAI-01: după reactivare: {:?}",
+                    back.err()
+                );
+                return Err("după reactivare modelul nu a răspuns");
+            };
+            if o != djenner_abi::compute::Outcome::Ok || text.trim().is_empty() {
+                return Err("după reactivare răspunsul nu este unul real");
+            }
+            klog!(
+                Info,
+                Security,
+                "NOAI-01: AI dezactivat — cererea refuzată în {ms} ms („{why}”); incidentul {id} (procesul {pid}) deschis fără model; reactivat — răspuns real „{}”",
+                text.trim()
+            );
+            Ok(())
+        },
+    },
+    Test {
         id: "CDE-01",
         name: "aparare: sondarea capabilităților → incident ridicat (D1) cu dovezi, scris în jurnal; fără răspuns automat doar recomandare; închiderea de către administrator",
         run: |_| {

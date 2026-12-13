@@ -1075,6 +1075,27 @@ pub fn agent_new(
 }
 
 /// `ai`: starea serviciului AI și a modelului.
+/// Trimite gateway-ului AI starea (doar kernelul poate s-o schimbe).
+pub fn set_ai_enabled(on: bool) -> Result<(), String> {
+    services::post("ai", djenner_abi::compute::DISABLE, &[u8::from(!on)])
+        .map_err(|_| String::from("serviciul ai nu rulează (nicio placă de rețea)"))
+}
+
+/// `ai dezactiveaza | activeaza` (modul fără model): gateway-ul refuză explicit cererile AI.
+pub fn ai_enable(on: bool) -> Result<(), String> {
+    set_ai_enabled(on)?;
+    say!(
+        console::YELLOW,
+        "  {}\n",
+        if on {
+            "AI reactivat: cererile ajung din nou la model"
+        } else {
+            "AI dezactivat: cererile de inferență sunt refuzate explicit, modelul nu e contactat; detecția și răspunsul deterministe funcționează în continuare"
+        }
+    );
+    Ok(())
+}
+
 pub fn ai_status() -> Result<(), String> {
     let (_, text) = services::call("ai", djenner_abi::ai::STATUS, &[])
         .map_err(|_| "serviciul ai nu rulează (nicio placă de rețea)".to_string())?;

@@ -150,6 +150,10 @@ const COMMANDS: &[(&str, &str)] = &[
         "carantină automată la risc ridicat (implicit: nu, doar recomandări)",
     ),
     (
+        "ai dezactiveaza|activeaza",
+        "modul fără model: cererile AI refuzate explicit; detecția deterministă continuă",
+    ),
+    (
         "aparare prag <nume> <valoare> | prag implicit",
         "pragurile detecției comportamentale (fereastra, factor, minime, ferestre, învățare)",
     ),
@@ -525,6 +529,8 @@ pub fn execute(line: &str) -> bool {
         "ai" if arg.starts_with("model") => {
             report(admin::ai_model(arg.trim_start_matches("model")))
         }
+        "ai" if arg.trim() == "dezactiveaza" => report(admin::ai_enable(false)),
+        "ai" if arg.trim() == "activeaza" => report(admin::ai_enable(true)),
         "ai" => report(admin::ai_status()),
         "gateway" if arg.starts_with("termen") => {
             report(admin::gateway_timeout(arg.trim_start_matches("termen")))

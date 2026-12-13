@@ -23,6 +23,11 @@ pub const INFER_POLL: u32 = SERVICE_BASE + 0x28;
 pub const USAGE: u32 = SERVICE_BASE + 0x29;
 /// Doar kernelul: termenul implicit al cererilor, `ms:u32` (testele de timeout).
 pub const SET_TIMEOUT: u32 = SERVICE_BASE + 0x2A;
+/// Doar kernelul (modul fără model, v0.5): `dezactivat:u8`. Dezactivat, gateway-ul refuză
+/// explicit orice cerere de inferență sau conversație și nu mai contactează modelul (nici
+/// pentru stare); nu simulează niciun răspuns. Detecția și răspunsul deterministe nu depind
+/// de el.
+pub const DISABLE: u32 = SERVICE_BASE + 0x2B;
 
 /// Stările unei cereri în flux.
 pub mod stream {
