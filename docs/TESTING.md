@@ -9,7 +9,7 @@
 
 `scripts/check.ps1` și `scripts/check.sh` rulează T1, T2 și T4 (inclusiv fmt/clippy/build pentru programele din `user/`).
 
-La v0.3 (rețea + AI): **57 de teste T3** trec la fiecare pornire în QEMU (`docker compose run --rm qemu`), iar IMG-01 le rulează și din ISO.
+La v0.3 (rețea + AI + DACP): **60 de teste T3** trec la fiecare pornire în QEMU (`docker compose run --rm qemu`), iar IMG-01 le rulează și din ISO.
 
 ## Testele în QEMU (T3)
 * Kernelul compilat cu feature-ul `qemu-test` rulează testele interne și scrie pe portul de
@@ -23,7 +23,7 @@ La v0.3 (rețea + AI): **57 de teste T3** trec la fiecare pornire în QEMU (`doc
 
 | ID | Componentă | Test | Nivel | Stare |
 |---|---|---|---|---|
-| ABI-01…27 | `core/abi` | Round-trip-uri, limite, invarianți, layout stabil, numerele syscall-urilor (inclusiv `ProcessTerminate`), `SystemStats`, cuvintele-cheie ale domeniilor | T1 | **trec** (cu MND, CHAT, dispozitive, rețea, AI, DACP: 43/43) |
+| ABI-01…27 | `core/abi` | Round-trip-uri, limite, invarianți, layout stabil, numerele syscall-urilor (inclusiv `ProcessTerminate`), `SystemStats`, cuvintele-cheie ale domeniilor | T1 | **trec** (cu MND, CHAT, dispozitive, rețea, AI, DACP: 44/44) |
 | MND-01…10 | `core/abi::mandate` | Mod Standard/Autonom: execuție în mandat, refuz în afara lui, domenii protejate, limite (inclusiv memorie și procese), oprire de urgență, delegare doar descrescătoare, forma binară | T1 | **trec (10/10)** |
 | ELF-01…05 | `core/elf` | Validarea executabilelor ELF64 (semnătură, arhitectură, limite segmente) | T1 | **trec (5/5)** |
 | ABI-NS | `core/abi` | Compilare `x86_64-unknown-none` și `x86_64-unknown-uefi` | T2 | **trece** |
@@ -37,7 +37,7 @@ La v0.3 (rețea + AI): **57 de teste T3** trec la fiecare pornire în QEMU (`doc
 | MM-01…09 | `core/mm` | Bitmap de cadre și heap first-fit (inclusiv 20 000 de operații aleatoare cu verificarea datelor) | T1 | **trec (9/9)** |
 | MEM-01 | mm | 10 000 alocări/eliberări de cadre, distincte, contor final egal | T3 | **trece** |
 | MEM-02 | mm | Map/unmap + scriere/citire prin noua mapare, #PF după demapare | T3 | **trece** |
-| MEM-03 | mm | `Box`/`Vec`/`String` pe heap-ul kernelului, fără scurgeri | T3 | **trece** |
+| MEM-03 | mm | `Box`/`Vec`/`String` pe heap-ul kernelului, fără scurgeri (măsurat fără preempțiune, din v0.3.0) | T3 | **trece** |
 | INT-01 | int | Timerul APIC la 100 Hz: 45–55 tick-uri în 500 ms (măsurate cu TSC) | T3 | **trece** |
 | SCH-01 | sched | 3 task-uri fără cedare progresează în fiecare din 3 ferestre de 100 ms; se termină curat | T3 | **trece** |
 | IPC-01 | ipc | 10 000 de drumuri ping-pong între 2 task-uri, conținut și expeditor verificate; debit raportat | T3 | **trece** |
@@ -56,6 +56,9 @@ La v0.3 (rețea + AI): **57 de teste T3** trec la fiecare pornire în QEMU (`doc
 | AGT-01 | agent AI | `agent nou` (autonom, lucru+rețea) → modelul alege `ping llm` → kernelul verifică → executată → raport; `vorbeste` primește răspunsul modelului | T3 | **trece** (model real) |
 | AGT-02 | agent AI (negativ) | Mandat fără „rețea”: kernelul refuză conectarea la `ai`; agentul raportează blocajul | T3 | **trece** |
 | AGT-03 | agent AI | Oprire de urgență în timpul unei cereri către model: agentul oprit, serviciul `ai` funcțional | T3 | **trece** (model real) |
+| DACP-01 | DACP | Descoperire: expeditorul (pus de kernel) = sub-agentul pornit; mandatul raportat = sub-mandatul dat de kernel | T3 | **trece** |
+| DACP-02 | DACP (negativ) | Sarcini executate prin kernel; acțiune necunoscută, `Delegate`, colaborare în afara competențelor, alocare peste sub-mandat, versiune invalidă → refuzate; delegare mai largă decât mandatul → refuzată de kernel | T3 | **trece** |
+| AGT-04 | agent AI + DACP | Modelul alege `delega`; `agent_ai` pornește `agent_lucrator` sub sub-mandat, îl verifică, sub-sarcina e executată, rezultatul intră în raport | T3 | **trece** (model real) |
 | MEM-01 (rev.) | memorie | Măsurătoarea globală a cadrelor rulează fără preempțiune (serviciul `retea` lucrează în paralel) | T3 | **trece** |
 | IPC-04 | ipc | Regresie: după eliberarea unui capăt, capătul rămas nu mai închide canalul nou care îi refolosește locul în tabel (8 runde; eșua înainte de corecție, cauza unui eșec intermitent al SVC-01) | T3 | **trece** |
 | CHAT-01 | consolă | `spune <PID>`: răspuns programat de la agentul întrebat, al doilea agent pe canalul lui, conversația în jurnal; sub-agent fără canal, argumente greșite, PID inexistent, agent suspendat → refuz; după reluare răspunde; oprirea mandatului închide conversația | T3 | **trece** |

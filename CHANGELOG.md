@@ -2,7 +2,25 @@
 
 Doar ce a fost verificat apare ca „gata”. Detaliile testelor: docs/TESTING.md.
 
-## v0.3 (în lucru) — etapa B: comunicare AI cu model real (verificat în QEMU)
+## v0.3.0 — 2026-12-13 (verificat în QEMU, cu modelul real)
+### Etapa C: DACP între agenți
+* `agent_lucrator`: sub-agent DACP (nu AI) sub sub-mandat delegat; descoperire, sarcini,
+  rezultate, colaborare, refuzul delegării mai departe; acceptă doar agentul părinte.
+* `agent_ai`: acțiunea `delega` (înlocuiește `subagent`): sub-mandat mai restrâns, verificarea
+  identității (PID de la kernel) și a sub-mandatului raportat, sub-sarcini prin DACP.
+* ABI: `dacp::encode`, `dacp::decode`, `dacp::field` (+1 test ABI, 44).
+* Teste: DACP-01, DACP-02, AGT-04 (60 de teste T3).
+* Testele cu agenți citesc doar jurnalul apărut după pornirea agentului.
+
+### Corectat
+* MEM-03 măsura heap-ul kernelului cu preempțiune activă: serviciile `retea`/`ai`, pornite
+  în paralel, alocau între cele două citiri (eșec intermitent observat o dată la IMG-01).
+* `agent_lucrator` acceptă și formulări libere ale sarcinii de memorie („256 KiB de memorie”).
+
+### Neimplementat
+* Streaming al răspunsurilor; persistența memoriei; colaborare între agenți AI egali.
+
+## v0.3 — etapa B: comunicare AI cu model real (verificat în QEMU)
 ### Adăugat
 * Serviciul `ai` în inelul 3 (ADR-0011): client HTTP peste `retea` spre llama.cpp
   (`llm:8080`, compatibil OpenAI); conversații separate pe (PID, număr); context limitat;
@@ -16,9 +34,6 @@ Doar ce a fost verificat apare ca „gata”. Detaliile testelor: docs/TESTING.m
 * Teste cu modelul real: AI-01…AI-05, AGT-01…AGT-03 (57 de teste T3, ABI 43).
 * Docs: AI_RUNTIME.md (inclusiv instalarea llama.cpp pe Windows), AGENT_COMMUNICATION.md,
   SECURITY_MODEL.md; termenul testelor QEMU: 400 s.
-
-### Neimplementat încă
-* Schimbul DACP efectiv între agenți; streaming; persistența memoriei.
 
 ## v0.3 (în lucru) — etapa A: rețea (verificat în QEMU)
 ### Adăugat

@@ -273,22 +273,15 @@ static TESTS: &[Test] = &[
         id: "MEM-03",
         name: "heap: Vec, Box, String funcționează și memoria se recuperează",
         run: |_| {
-            let (free0, _) = memory::heap_stats();
-            {
-                let v: alloc::vec::Vec<u64> = (0..100_000).collect();
-                if v.iter().sum::<u64>() != 100_000 * 99_999 / 2 {
-                    return Err("Vec a pierdut date");
-                }
-                let b = alloc::boxed::Box::new([7u8; 4096]);
-                let s = alloc::format!("DJENNER {}", 42);
-                if b.iter().any(|&x| x != 7) || s != "DJENNER 42" {
-                    return Err("Box/String corupte");
-                }
+            // Ca la MEM-01: fără preempțiune, serviciile care pornesc în paralel (`retea`,
+            // `ai`) nu alocă din heap-ul kernelului între cele două citiri.
+            let irq = arch::interrupts_enabled();
+            arch::disable_interrupts();
+            let r = mem03();
+            if irq {
+                arch::enable_interrupts();
             }
-            if memory::heap_stats().0 != free0 {
-                return Err("scurgere în heap");
-            }
-            Ok(())
+            r
         },
     },
     Test {
@@ -675,6 +668,26 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
     qemu::exit(false);
     #[cfg(not(feature = "qemu-exit"))]
     arch::halt_forever()
+}
+
+/// Corpul testului MEM-03 (rulat fără întreruperi).
+fn mem03() -> Result<(), &'static str> {
+    let (free0, _) = memory::heap_stats();
+    {
+        let v: alloc::vec::Vec<u64> = (0..100_000).collect();
+        if v.iter().sum::<u64>() != 100_000 * 99_999 / 2 {
+            return Err("Vec a pierdut date");
+        }
+        let b = alloc::boxed::Box::new([7u8; 4096]);
+        let s = alloc::format!("DJENNER {}", 42);
+        if b.iter().any(|&x| x != 7) || s != "DJENNER 42" {
+            return Err("Box/String corupte");
+        }
+    }
+    if memory::heap_stats().0 != free0 {
+        return Err("scurgere în heap");
+    }
+    Ok(())
 }
 
 /// Corpul testului MEM-01 (rulat fără întreruperi).

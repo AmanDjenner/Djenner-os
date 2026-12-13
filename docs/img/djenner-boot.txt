@@ -23,48 +23,734 @@ BdsDxe: starting Boot0002 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x
 [0m[37m[40m  ACPI RSDP      : [1m[37m[40m0xf77d014
 [0m[37m[40m  ----------------------------------------------------------------------
 [1m[32m[40m  [ OK ] [1m[37m[40mBootloaderul DJENNER ruleaza direct pe firmware, fara Windows/Linux.
-[1m[32m[40m  [ OK ] [1m[37m[40mKernel incarcat: 136 KiB la 0xde41000, intrare 0xffffffff80000000
+[1m[32m[40m  [ OK ] [1m[37m[40mKernel incarcat: 1412 KiB la 0xdbae000, intrare 0xffffffff80000000
   [ .. ] Predau controlul kernelului DJENNER...
 boot: BootInfo predat, salt in kernel
-[    0.050051] INFO     boot: DJENNER OS v0.1.0 — kernelul a pornit
-[    0.066521] INFO     boot: DJENNER OS v0.1.0 — kernelul a pornit (consola grafică activă)
-[    0.079827] INFO     boot: BootInfo valid (versiunea 1)
-[    0.087652] INFO     cpu: GDT + TSS încărcate (stive IST pentru #DF, NMI, #MC); IDT cu 256 de vectori
-[    0.100751] INFO     cpu: ceas TSC calibrat: 2806 MHz
-[    0.109076] INFO     mem: harta memoriei: 25 regiuni, validă
-[    0.117613] INFO     mem: memorie liberă: 209 MiB în 6 regiuni
-[    0.126870] INFO     mem: cadre fizice: 53535 libere din 65153 (209 MiB liberi)
-[    0.144509] INFO     mem: heap kernel: 8 MiB la 0xffffc00000000000
-[    0.153751] INFO     sched: scheduler round-robin pornit (cuantă = 1 tick = 10 ms)
-[    0.175866] INFO     int: APIC 0 la 0xfee00000: timer 100 Hz (631151 unități/tick, divizor 16); PIC 8259 dezactivat
-[    0.193442] DEPANARE sched: task 1 „log” creat (stivă 16 KiB)
-[    0.203384] DEPANARE sched: task 2 „monitor” creat (stivă 16 KiB)
-[    0.213374] INFO     svc: serviciul „log” pornit (task 1)
-[    0.222726] INFO     boot: kernel la 0xde41000 (fizic), 136 KiB; framebuffer 1280x800
-[    0.235588] INFO     svc: serviciul „monitor” pornit (task 2)
-[    0.245285] INFO     svc: rulez 13 teste interne
-[    0.252746] INFO     svc: TEST BOOT-01 trece: kernelul primește un BootInfo valid și o hartă a memoriei corectă
-[    0.269359] INFO     svc: TEST CPU-01 trece: int3 -> handler -> revenire
-[    0.278753] INFO     svc: TEST CPU-02 trece: #DF, NMI și #MC folosesc stive IST separate
-[    0.290896] INFO     svc: TEST CPU-03 trece: eroare de pagină prinsă, cu adresa corectă în CR2, și execuție reluată
-[    0.338866] INFO     svc: TEST MEM-01 trece: 10 000 de cadre alocate și eliberate, distincte, fără scurgeri
-[    0.356108] INFO     svc: TEST MEM-02 trece: map/unmap: scriere prin noua mapare, traducere, #PF după demapare
-[    0.372890] INFO     svc: TEST MEM-03 trece: heap: Vec, Box, String funcționează și memoria se recuperează
-[    0.395436] INFO     svc: TEST CPU-02b trece: depășirea stivei (pagină de gardă) -> #DF pe stiva IST, fără triple fault
-[    0.922508] INFO     int: INT-01: 50 tick-uri în 500 ms
-[    0.931283] INFO     svc: TEST INT-01 trece: timerul APIC: ~50 de tick-uri în 500 ms (±10%)
-[    0.946329] DEPANARE sched: task 3 „lucru-0” creat (stivă 16 KiB)
-[    0.962817] DEPANARE sched: task 4 „lucru-1” creat (stivă 16 KiB)
-[    1.003240] DEPANARE sched: task 5 „lucru-2” creat (stivă 16 KiB)
-[    1.406939] INFO     sched: SCH-01: 49 comutări de context; contoare 29064334 / 27967296 / 25397409
-[    1.425717] INFO     svc: TEST SCH-01 trece: 3 task-uri fără cedare voluntară progresează sub preempție
-[    1.444839] DEPANARE sched: task 6 „ipc-ecou” creat (stivă 16 KiB)
-[    1.497602] INFO     ipc: IPC-01: 20000 mesaje în 39 ms (508540 mesaje/s, 3932 ns/drum dus-întors)
-[    1.518157] INFO     svc: TEST IPC-01 trece: 10 000 de mesaje ping-pong între 2 task-uri pe un canal
-[    1.535415] INFO     svc: TEST IPC-02 trece: drepturi: fără SEND -> PermissionDenied; drepturile nu cresc; canal închis
-[    1.556778] INFO     svc: STATUS log: log: activ, 0 linii scrise prin IPC
-[    1.569985] INFO     svc: STATUS monitor: monitor: funcționez de 1.569 s; 130 tick-uri timer; 20072 comutări de context; memorie liberă 201 MiB; heap liber 8145 / 8192 KiB; 3 task-uri: 0:kernel(blocat) 1:log(blocat) 2:monitor(rulează)
-[    1.609027] INFO     svc: [log, de la task 0] salut de la testul SVC-01
-[    1.620408] INFO     svc: TEST SVC-01 trece: serviciile log și monitor răspund prin IPC la PING și STATUS
-[    1.638679] INFO     svc: toate cele 13 teste trec
-[    1.647634] INFO     boot: pornire completă; sistemul este în așteptare
+[    0.050061] INFO     boot: DJENNER OS v0.3.0 — kernelul a pornit
+[    0.070477] INFO     boot: DJENNER OS v0.3.0 — kernelul a pornit (consola grafică activă)
+[    0.095097] INFO     boot: BootInfo valid (versiunea 1)
+[    0.107746] INFO     cpu: GDT + TSS încărcate (stive IST pentru #DF, NMI, #MC); IDT cu 256 de vectori
+[    0.129897] INFO     cpu: ceas TSC calibrat: 2808 MHz
+[    0.140115] INFO     mem: harta memoriei: 25 regiuni, validă
+[    0.151865] INFO     mem: memorie liberă: 206 MiB în 6 regiuni
+[    0.164626] INFO     mem: cadre fizice: 52622 libere din 65153 (205 MiB liberi)
+[    0.241182] INFO     mem: heap kernel: 8 MiB la 0xffffc00000000000
+[    0.255679] INFO     cpu: syscall activ; protecții: SMEP da, SMAP da
+[    0.269927] DEPANARE sched: task 1 „inactiv” creat (stivă 16 KiB)
+[    0.282385] INFO     sched: scheduler round-robin pornit (cuantă = 1 tick = 10 ms)
+[    0.310032] INFO     int: APIC 0 la 0xfee00000: timer 100 Hz (631295 unități/tick, divizor 16); PIC 8259 dezactivat
+[    0.335386] INFO     drv: PCI: 5 dispozitive pe magistrala 0
+[    0.349653] DEPANARE sched: task 2 „paznic-mandate” creat (stivă 16 KiB)
+[    0.368794] INFO     svc: proces 3 „log” pornit în inelul 3
+[    0.381807] INFO     svc: proces 4 „monitor” pornit în inelul 3
+[    0.394734] INFO     svc: [log#3] serviciul log a pornit (proces în inelul 3)
+[    0.412295] INFO     boot: kernel la 0xdbae000 (fizic), 1412 KiB; framebuffer 1280x800
+[    0.435497] INFO     svc: [monitor#4] serviciul monitor a pornit (proces în inelul 3)
+[    0.460968] INFO     svc: rulez 60 teste interne
+[    0.472680] INFO     svc: TEST BOOT-01 trece: kernelul primește un BootInfo valid și o hartă a memoriei corectă
+[    0.498109] INFO     svc: TEST CPU-01 trece: int3 -> handler -> revenire
+[    0.517681] INFO     svc: TEST CPU-02 trece: #DF, NMI și #MC folosesc stive IST separate
+[    0.543780] INFO     svc: TEST CPU-03 trece: eroare de pagină prinsă, cu adresa corectă în CR2, și execuție reluată
+[    1.349169] INFO     svc: TEST MEM-01 trece: 10 000 de cadre alocate și eliberate, distincte, fără scurgeri
+[    1.828372] INFO     svc: TEST MEM-02 trece: map/unmap: scriere prin noua mapare, traducere, #PF după demapare
+[    1.890600] INFO     svc: TEST MEM-03 trece: heap: Vec, Box, String funcționează și memoria se recuperează
+[    1.924955] INFO     svc: TEST CPU-02b trece: depășirea stivei (pagină de gardă) -> #DF pe stiva IST, fără triple fault
+[    2.467412] INFO     int: INT-01: 50 tick-uri în 500 ms
+[    2.981440] INFO     svc: TEST INT-01 trece: timerul APIC: ~50 de tick-uri în 500 ms (±10%)
+[    4.224551] DEPANARE sched: task 5 „lucru-0” creat (stivă 16 KiB)
+[    4.431272] DEPANARE sched: task 6 „lucru-1” creat (stivă 16 KiB)
+[    4.513423] DEPANARE sched: task 7 „lucru-2” creat (stivă 16 KiB)
+[    4.937115] INFO     sched: SCH-01: 54 comutări de context; contoare 10593111 / 10098527 / 10375678
+[    4.974680] INFO     svc: TEST SCH-01 trece: 3 task-uri fără cedare voluntară progresează sub preempție
+[    5.009860] DEPANARE sched: task 8 „ipc-ecou” creat (stivă 16 KiB)
+[    5.165290] INFO     ipc: IPC-01: 20000 mesaje în 129 ms (154483 mesaje/s, 12946 ns/drum dus-întors)
+[    5.197780] INFO     svc: TEST IPC-01 trece: 10 000 de mesaje ping-pong între 2 task-uri pe un canal
+[    5.230205] INFO     svc: TEST IPC-04 trece: un capăt rămas fără partener nu atinge canalul nou care îi refolosește locul
+[    5.272396] INFO     svc: TEST IPC-02 trece: drepturi: fără SEND -> PermissionDenied; drepturile nu cresc; canal închis
+[    5.316280] INFO     svc: STATUS log: log: activ, 0 linii scrise prin IPC
+[    5.346256] INFO     svc: STATUS monitor: monitor: funcționez de 5.344 s; 157 tick-uri timer; 20096 comutări de context; memorie liberă 197 MiB din 254 MiB; heap kernel liber 8111 / 8192 KiB; 5 task-uri, din care 2 procese
+[    5.421962] INFO     svc: [log#3] [de la task 0] salut de la testul SVC-01
+[    5.445079] INFO     svc: TEST SVC-01 trece: serviciile log și monitor (procese în inelul 3) răspund prin IPC la PING și STATUS
+[    5.494246] INFO     svc: TEST KBD-01 trece: tastatura: coduri de scanare -> caractere (Shift, Caps Lock, Enter, săgeți)
+ Sistem
+  ajutor                      lista comenzilor
+  despre                      ce este DJENNER OS
+  stare                       starea sistemului, raportată de serviciul monitor (prin IPC)
+  memorie                     memoria fizică și heap-ul kernelului
+  taskuri                     task-urile planificatorului
+  servicii                    verifică serviciile log și monitor (PING)
+  teste                       rezultatele testelor rulate la pornire
+  ceas                        timpul de la pornire
+  curata                      șterge ecranul
+  repornire / oprire          repornește calculatorul / oprește mașina virtuală
+ Procese
+  programe                    programele din imagine și cine le poate porni
+  porneste <program>          pornește un program izolat (inelul 3), fără mandat
+  porneste <p> --mandat <ID>  pornește un agent sub mandatul ID
+  procese                     procesele care rulează
+  proces <PID>                starea detaliată a unui proces
+  opreste proces <PID>        oprește un proces
+  pauza|reia proces <PID>     suspendă / reia un proces
+ Rețea
+  retea                       starea rețelei (serviciul retea, laborator izolat)
+  interfete                   interfețele de rețea
+  ip                          adresa IP, ruta și serverul DNS
+  ping <adresa|nume>          4 cereri ICMP echo
+  dns <domeniu>               rezolvă un nume (DNS)
+  conexiuni                   conexiunile TCP deschise
+ Agenți AI (model local)
+  agent nou                   model + mandat + sarcină → pornește agent_ai
+  agenti                      agenții care rulează
+  vorbeste <PID> <mesaj>      conversație cu agentul (răspunde modelul)
+  istoric <PID>               ce a executat efectiv agentul (și ce doar a propus)
+  conversatie <PID>           conversația cu agentul
+  inchide conversatie <PID>   închide conversația, șterge contextul
+  ai                          starea serviciului AI și a modelului
+  ai model <gazdă> <port>     adresa serverului de model
+ Mandate și agenți
+  mandat nou                  creează un mandat (asistent cu întrebări)
+  mandate                     lista mandatelor
+  mandat <ID>                 detaliile și permisiunile unui mandat
+  domenii                     domeniile de acces și cuvintele-cheie
+  urmareste <ID>              activitatea unui mandat în timp real (orice tastă: ieșire)
+  cereri                      acțiunile care așteaptă aprobarea dvs. (regim standard)
+  aproba|respinge <n>         decide asupra cererii n
+  spune <PID> <mesaj>         vorbiți cu un agent (răspunsuri programate, fără AI)
+  jurnal [n]                  ultimele n linii din jurnal
+  log <text>                  scrie un mesaj în jurnal, prin serviciul log
+  autonomie                   demonstrație: cum decide un mandat (fără procese)
+ Oprire de urgență
+  pauza <ID>                  suspendă toate procesele mandatului
+  reia <ID>                   reia mandatul suspendat
+  opreste <ID>                oprește procesele și retrage toate drepturile mandatului
+  rollback <ID>               revenire (indisponibilă: nu există încă instantanee)
+DJENNER OS v0.3.0 — sistem de operare propriu, independent de Linux și Windows.
+Microkernel în Rust, securitate prin capabilități, servicii izolate care
+comunică prin mesaje, agenți AI care lucrează sub mandat, administrare în română.
+  [monitor] monitor: funcționez de 6.356 s
+         241 tick-uri timer
+         20110 comutări de context
+         memorie liberă 197 MiB din 254 MiB
+         heap kernel liber 8110 / 8192 KiB
+         5 task-uri, din care 2 procese
+  log      răspunde „pong” în 3122 µs
+  monitor  răspunde „pong” în 2992 µs
+  memorie fizică: 197 MiB liberi din 254 MiB gestionați
+  heap kernel:    8114 KiB liberi din 8192 KiB
+    0 kernel             kernel  rulează  (203 tick-uri)
+    1 inactiv            kernel  pregătit  (0 tick-uri)
+    2 paznic-mandate     kernel  blocat  (2 tick-uri)
+    3 log                inel 3  blocat  (2 tick-uri)
+    4 monitor            inel 3  blocat  (1 tick-uri)
+  comutări de context de la pornire: 20115
+  pornit de 6.548 s; 258 tick-uri ale timerului (100 Hz)
+Mandat de exemplu: Mod Autonom, domeniu = spațiu de lucru, instalare, servicii;
+ireversibil permis doar în spațiul de lucru; 100 de acțiuni, 1 oră.
+  agentul propune: ștergerea fișierelor temporare din proiect
+      execută, fără să ceară aprobare
+  agentul propune: instalarea unei biblioteci
+      execută, fără să ceară aprobare
+  agentul propune: repornirea serviciului de inferență
+      execută, fără să ceară aprobare
+  agentul propune: dezinstalarea definitivă a unui serviciu
+      refuzat: acțiune ireversibilă nepre-autorizată în acest domeniu; agentul caută altă cale sau raportează blocajul
+  agentul propune: descărcarea unui model din internet
+      refuzat: acțiunea iese din domeniul de acces al mandatului
+  agentul propune: modificarea propriului mandat
+      refuzat: domeniu protejat: doar administratorul îl poate modifica direct
+  agentul propune: modificarea partițiilor discului
+      refuzat: domeniu protejat: doar administratorul îl poate modifica direct
+Detalii: docs/AUTONOMY.md
+[    6.832965] INFO     svc: [log#3] [de la task 0] test CON-01
+  [log] scris (linia 2)
+comandă necunoscută: nu-exista. Scrieți „ajutor”.
+[    6.888116] INFO     svc: TEST CON-01 trece: consola de administrare execută comenzile (fără tastatură)
+[    6.925599] INFO     svc: proces 9 „hello” pornit în inelul 3
+[    6.952297] INFO     svc: [hello#9] salut din spațiul utilizator: rulez în inelul 3
+[    6.986692] INFO     svc: proces 9 „hello” s-a încheiat cu codul 0; 25 cadre eliberate
+[    7.068105] INFO     svc: TEST USR-01 trece: trecerea în inelul 3: programul rulează cu CPL 3 și se termină prin syscall
+[    7.141144] INFO     svc: proces 10 „iso_a” pornit în inelul 3
+[    7.169613] INFO     svc: proces 11 „iso_b” pornit în inelul 3
+[    7.204616] INFO     svc: proces 10 „iso_a” s-a încheiat cu codul 0; 28 cadre eliberate
+[    7.248328] INFO     svc: proces 11 „iso_b” s-a încheiat cu codul 0; 28 cadre eliberate
+[    7.374503] INFO     svc: TEST USR-02 trece: izolarea memoriei: două procese, aceeași adresă virtuală, date separate
+[    7.429356] INFO     svc: proces 12 „attack_kernel_read” pornit în inelul 3
+[    7.462927] AVERTIZ  svc: proces 12 „attack_kernel_read” a fost oprit de kernel: eroare de pagină: citire la 0xffffffff80000000 (acces interzis), rip=0x40000a; 25 cadre eliberate
+[    7.522228] INFO     svc: proces 13 „attack_phys_write” pornit în inelul 3
+[    7.546641] AVERTIZ  svc: proces 13 „attack_phys_write” a fost oprit de kernel: eroare de pagină: scriere la 0xffff800000100000 (acces interzis), rip=0x40000a; 24 cadre eliberate
+[    7.600089] INFO     svc: proces 14 „attack_cli” pornit în inelul 3
+[    7.622293] AVERTIZ  svc: proces 14 „attack_cli” a fost oprit de kernel: excepția 13 (protecție generală) la rip=0x400000; 24 cadre eliberate
+[    7.666950] INFO     svc: proces 15 „attack_code_write” pornit în inelul 3
+[    7.694487] AVERTIZ  svc: proces 15 „attack_code_write” a fost oprit de kernel: eroare de pagină: scriere la 0x400000 (acces interzis), rip=0x400001; 24 cadre eliberate
+[    7.750283] INFO     svc: TEST USR-03 trece: acces neautorizat: citire/scriere în kernel, cli, scriere în cod -> doar procesul e oprit
+[    7.796050] INFO     svc: proces 16 „badsys” pornit în inelul 3
+[    7.818086] INFO     svc: [badsys#16] toate apelurile invalide au fost refuzate corect
+[    7.843262] INFO     svc: proces 16 „badsys” s-a încheiat cu codul 0; 26 cadre eliberate
+[    7.874031] INFO     svc: TEST SYS-01 trece: syscall-uri invalide: număr necunoscut, pointeri în kernel/nemapați, handle-uri false
+[    7.911908] INFO     svc: proces 17 „memtest” pornit în inelul 3
+[    7.935584] INFO     svc: proces 17 „memtest” s-a încheiat cu codul 0; 28 cadre eliberate
+[    7.962060] INFO     svc: proces 18 „hello” pornit în inelul 3
+[    7.980242] INFO     svc: [hello#18] salut din spațiul utilizator: rulez în inelul 3
+[    8.007108] INFO     svc: proces 18 „hello” s-a încheiat cu codul 0; 25 cadre eliberate
+[    8.033068] INFO     svc: proces 19 „attack_kernel_read” pornit în inelul 3
+[    8.055744] AVERTIZ  svc: proces 19 „attack_kernel_read” a fost oprit de kernel: eroare de pagină: citire la 0xffffffff80000000 (acces interzis), rip=0x40000a; 25 cadre eliberate
+[    8.100238] INFO     svc: TEST MEM-04 trece: memorie per proces: alocare zero-inițializată, eliberare, cotă; fără scurgeri de cadre
+[    8.136945] INFO     svc: proces 20 „parent” pornit în inelul 3
+[    8.156015] INFO     svc: proces 21 „hello” pornit în inelul 3
+[    8.187031] INFO     svc: [hello#21] salut din spațiul utilizator: rulez în inelul 3
+[    8.213768] INFO     svc: [parent#20] am creat procesul copil „hello”
+[    8.232276] INFO     svc: proces 21 „hello” s-a încheiat cu codul 0; 25 cadre eliberate
+[    8.259247] INFO     svc: proces 20 „parent” s-a încheiat cu codul 0; 24 cadre eliberate
+[    8.285071] INFO     svc: TEST PRC-01 trece: process_create prin syscall: copilul pornește și se termină; fabrica e verificată
+[    8.322365] INFO     svc: proces 22 „echo_server” pornit în inelul 3
+[    8.341687] INFO     svc: proces 23 „echo_client” pornit în inelul 3
+[    8.423046] INFO     svc: [echo_client#23] 1000 de apeluri RPC între procese în 64950 µs (64 µs/apel)
+[    8.443803] INFO     svc: proces 23 „echo_client” s-a încheiat cu codul 0; 25 cadre eliberate
+[    8.463672] INFO     svc: proces 22 „echo_server” a fost oprit: testul s-a încheiat; 25 cadre eliberate
+[    8.483460] INFO     svc: TEST IPC-03 trece: IPC între procese izolate: 1000 de apeluri RPC; handle doar SEND
+[    8.506900] INFO     svc: proces 24 „revoke_test” pornit în inelul 3
+[    8.523866] INFO     svc: proces 24 „revoke_test” s-a încheiat cu codul 0; 23 cadre eliberate
+[    8.548468] INFO     svc: proces 25 „holder” pornit în inelul 3
+[    8.605869] INFO     svc: [holder#25] capabilitatea mea a fost revocată
+[    8.624788] INFO     svc: proces 25 „holder” s-a încheiat cu codul 0; 24 cadre eliberate
+[    8.648281] INFO     svc: TEST CAP-01 trece: revocarea capabilităților: în proces și între procese (arborele derivat dispare)
+[    8.677621] INFO     svc: mandat 1 acordat: „test MND-K1: agent de verificare”, regim autonom, 10 acțiuni, 60 s, 4 MiB, 2 procese, delegare da
+[    8.709102] INFO     svc: proces 26 „agent” pornit în inelul 3
+[    8.723402] INFO     svc: [agent#26] agent: lucrez sub mandat — regim Autonomous, 10 acțiuni maxime, 4 MiB, 2 procese; folosit: 0 acțiuni
+[    8.755178] INFO     svc: mandat 1 · agent#26: conectarea la un serviciu (spațiul de lucru, citire) → execută
+[    8.779318] INFO     svc: [log#3] [de la task 26] agentul raportează: sarcina a început
+[    8.812770] AVERTIZ  svc: mandat 1 · agent#26: conectarea la un serviciu (servicii, citire) → refuzat: acțiunea iese din domeniul de acces al mandatului
+[    8.844792] INFO     svc: mandat 1 · agent#26: alocare de memorie (spațiul de lucru, reversibil) → execută
+[    8.869266] INFO     svc: mandat 1 · agent#26: alocare de memorie (spațiul de lucru, reversibil) → execută
+[    8.892468] AVERTIZ  svc: mandat 1: alocare refuzată — depășește limita de memorie a mandatului
+[    8.915531] INFO     svc: mandat 1 · agent#26: pornirea unui proces (alți agenți, reversibil) → execută
+[    8.935074] INFO     svc: proces 27 „hello” pornit în inelul 3
+[    8.949488] INFO     svc: [hello#27] salut din spațiul utilizator: rulez în inelul 3
+[    8.966737] INFO     svc: proces 27 „hello” s-a încheiat cu codul 0; 25 cadre eliberate
+[    9.019333] AVERTIZ  svc: mandat 1 · proces 26: delegare refuzată — un agent nu poate delega mai mult decât are
+[    9.044271] INFO     svc: mandat 2 acordat: „sub-mandat delegat de procesul 26”, regim autonom, 2 acțiuni, 10 s, 1 MiB, 1 procese, delegare nu
+[    9.075379] INFO     svc: proces 28 „hello” pornit în inelul 3
+[    9.090322] INFO     svc: [hello#28] salut din spațiul utilizator: rulez în inelul 3
+[    9.105224] INFO     svc: [agent#26] agent: toate verificările mandatului au trecut
+[    9.121274] INFO     svc: proces 28 „hello” s-a încheiat cu codul 0; 25 cadre eliberate
+[    9.138525] INFO     svc: proces 26 „agent” s-a încheiat cu codul 0; 284 cadre eliberate
+[    9.157114] INFO     svc: TEST MND-K1 trece: mandatul este impus de kernel: domeniu, memorie, procese, delegare
+[    9.178962] INFO     svc: mandat 3 acordat: „test MND-K2: agenți care nu se opresc singuri”, regim autonom, 10 acțiuni, 600 s, 4 MiB, 3 procese, delegare da
+[    9.205538] INFO     svc: proces 29 „agent_spin” pornit în inelul 3
+[    9.217819] INFO     svc: proces 30 „agent_spin” pornit în inelul 3
+[    9.332680] AVERTIZ  svc: OPRIRE DE URGENȚĂ — PAUSE pe mandatul 3: 2 procese suspendate
+[    9.507437] INFO     svc: mandatul 3 reluat: 2 procese
+[    9.673528] INFO     svc: proces 29 „agent_spin” a fost oprit: oprire de urgență (mandat 3): test; 23 cadre eliberate
+[    9.707867] INFO     svc: proces 30 „agent_spin” a fost oprit: oprire de urgență (mandat 3): test; 23 cadre eliberate
+[    9.739171] AVERTIZ  svc: OPRIRE DE URGENȚĂ — STOP pe mandatul 3 (test): 2 procese oprite, 2 capabilități retrase
+[    9.770131] AVERTIZ  svc: ROLLBACK cerut pentru mandatul 3: indisponibil — nu există încă instantanee (snapshot) ale stării; nimic nu a fost modificat
+[    9.813437] INFO     svc: TEST MND-K2 trece: oprire de urgență: PAUSE îngheață, STOP oprește și retrage drepturile, ROLLBACK refuzat
+[    9.852819] INFO     svc: mandat 4 acordat: „test MND-K3: mandat de 1 s”, regim autonom, 10 acțiuni, 1 s, 4 MiB, 1 procese, delegare da
+[    9.893419] INFO     svc: proces 31 „agent_spin” pornit în inelul 3
+[   10.853084] INFO     svc: proces 31 „agent_spin” a fost oprit: oprire de urgență (mandat 4): mandatul a expirat; 23 cadre eliberate
+[   10.888734] AVERTIZ  svc: OPRIRE AUTOMATĂ — STOP pe mandatul 4 (mandatul a expirat): 1 procese oprite, 0 capabilități retrase
+[   10.919873] INFO     svc: TEST MND-K3 trece: mandat expirat: kernelul oprește automat agentul
+[   10.941879] INFO     svc: mandat 5 acordat: „test ADM-01”, regim autonom, 10 acțiuni, 600 s, 4 MiB, 2 procese, delegare da
+[   10.976334] INFO     svc: proces 32 „agent_spin” pornit în inelul 3
+    3 log              rulează        0 KiB  serviciu de sistem
+    4 monitor          rulează        0 KiB  serviciu de sistem
+   32 agent_spin       rulează        0 KiB  mandatul 5
+  fără mandat:
+    attack_cli attack_code_write attack_kernel_read attack_phys_write badsys hello iso_a iso_b memtest spin
+  doar sub mandat (agenți):
+    agent_ai agent_ajutor agent_autonom agent_demo agent_lucrator agent_ostil agent_spin agent_standard
+  interne (servicii, teste):
+    agent ai crashy echo_client echo_server holder log monitor parent retea revoke_test
+    1 test         activ     autonom   0 proc. · 3/10 acțiuni · 2/60 s
+    2 sub-agent    activ     autonom   0 proc. · 0/2 acțiuni · 2/10 s
+    3 test         oprit     autonom   0 proc. · 0/10 acțiuni · 0/600 s
+    4 test         oprit     autonom   0 proc. · 0/10 acțiuni · 1/1 s
+    5 test         activ     autonom   1 proc. · 0/10 acțiuni · 0/600 s
+    0 kernel             kernel  rulează  (392 tick-uri)
+    1 inactiv            kernel  pregătit  (0 tick-uri)
+    2 paznic-mandate     kernel  blocat  (4 tick-uri)
+    3 log                inel 3  blocat  (4 tick-uri)
+    4 monitor            inel 3  blocat  (1 tick-uri)
+   32 agent_spin         inel 3  pregătit  (0 tick-uri)
+  comutări de context de la pornire: 63105
+[   11.309955] AVERTIZ  svc: OPRIRE DE URGENȚĂ — PAUSE pe mandatul 5: 1 procese suspendate
+  mandatul 5 suspendat: 1 procese înghețate (reluare: reia 5)
+[   11.353739] INFO     svc: mandatul 5 reluat: 1 procese
+  mandatul 5 reluat: 1 procese
+[   11.379119] AVERTIZ  svc: ROLLBACK cerut pentru mandatul 5: indisponibil — nu există încă instantanee (snapshot) ale stării; nimic nu a fost modificat
+  ROLLBACK indisponibil: nu există încă instantanee ale stării.
+  Nu s-a modificat nimic. Folosiți „opreste 5” pentru a opri agentul.
+[   11.456290] INFO     svc: proces 32 „agent_spin” a fost oprit: oprire de urgență (mandat 5): comanda administratorului; 23 cadre eliberate
+[   11.494433] AVERTIZ  svc: OPRIRE DE URGENȚĂ — STOP pe mandatul 5 (comanda administratorului): 1 procese oprite, 0 capabilități retrase
+  mandatul 5 oprit: 1 procese terminate, 0 capabilități retrase
+  nu există mandatul 9999 (vezi mandate)
+[   11.610769] INFO     svc: TEST ADM-01 trece: consola de administrare: mandate, procese, pauză, reluare, oprire, rollback refuzat
+[   11.657340] INFO     svc: proces 33 „crashy” pornit în inelul 3
+[   11.689688] AVERTIZ  svc: proces 33 „crashy” a fost oprit de kernel: eroare de pagină: citire la 0x10 (pagină nemapată), rip=0x4001bc; 25 cadre eliberate
+[   11.751443] INFO     svc: TEST SVC-02 trece: un serviciu defect este oprit singur; ceilalți și kernelul continuă
+[   11.846475] INFO     svc: test LOG-01: linie în modul liniștit
+[   11.864066] INFO     svc: test LOG-01: anunț vizibil și în modul liniștit
+  [   11.751] TEST SVC-02 trece: un serviciu defect este oprit singur; ceilalți și kernelul continuă
+  [   11.846] test LOG-01: linie în modul liniștit
+  [   11.864] test LOG-01: anunț vizibil și în modul liniștit
+[   12.017973] INFO     svc: TEST LOG-01 trece: jurnalul: buffer circular, mod liniștit pentru consolă, comanda jurnal
+[   12.087845] INFO     svc: mandat 6 acordat: „analizează datele din spațiul de lucru”, regim autonom, 50 acțiuni, 600 s, 8 MiB, 3 procese, delegare da
+  mandatul 6 a fost creat și validat de kernel
+    (domeniul „alți agenți” a fost adăugat: este necesar delegării)
+  mandatul 6 „cercetare”: analizează datele din spațiul de lucru
+    stare:        activ · regim autonom
+    domenii:      spațiul de lucru, alți agenți
+    ireversibil:  pre-autorizate în: spațiul de lucru
+    limite:       50 acțiuni · 600 s · 8 MiB · 3 procese
+    folosit:      0 acțiuni · 0 s · 0 MiB · 0 procese
+    delegare:     permisă (sub-agenți, doar cu drepturi mai mici)
+    aprobări cerute: 0
+    procese:      niciunul
+    capabilități generate de kernel pentru fiecare proces:
+      · directorul de servicii (conectare doar la serviciile din domeniul mandatului)
+      · fabrica de procese (sub-agenți, în limita mandatului)
+    protejate mereu: kernel, discuri, politici și mandate, audit, oprire de urgență
+  Porniți un agent: porneste agent_ai --mandat 6 (model AI) sau agent_demo (programat)
+  mandatul 6 „cercetare”: analizează datele din spațiul de lucru
+    stare:        activ · regim autonom
+    domenii:      spațiul de lucru, alți agenți
+    ireversibil:  pre-autorizate în: spațiul de lucru
+    limite:       50 acțiuni · 600 s · 8 MiB · 3 procese
+    folosit:      0 acțiuni · 0 s · 0 MiB · 0 procese
+    delegare:     permisă (sub-agenți, doar cu drepturi mai mici)
+    aprobări cerute: 0
+    procese:      niciunul
+    capabilități generate de kernel pentru fiecare proces:
+      · directorul de servicii (conectare doar la serviciile din domeniul mandatului)
+      · fabrica de procese (sub-agenți, în limita mandatului)
+    protejate mereu: kernel, discuri, politici și mandate, audit, oprire de urgență
+    1 test         activ     autonom   0 proc. · 3/10 acțiuni · 4/60 s
+    2 sub-agent    activ     autonom   0 proc. · 0/2 acțiuni · 3/10 s
+    3 test         oprit     autonom   0 proc. · 0/10 acțiuni · 0/600 s
+    4 test         oprit     autonom   0 proc. · 0/10 acțiuni · 1/1 s
+    5 test         oprit     autonom   0 proc. · 0/10 acțiuni · 0/600 s
+    6 cercetare    activ     autonom   0 proc. · 0/50 acțiuni · 0/600 s
+[   13.059080] INFO     svc: TEST MND-C1 trece: mandat nou: mandat valid creat prin asistent, validat de kernel, cu permisiunile generate
+[   13.119265] INFO     svc: TEST MND-C2 trece: mandat nou: mandatele invalide sunt refuzate cu explicație în română
+[   13.207580] INFO     svc: proces 34 „hello” pornit în inelul 3
+  proces 34 „hello[   13.237970] INFO     svc: [hello#34] salut din spațiul utilizator: rulez în inelul 3
+” pornit în inelul 3[   13.287937] INFO     svc: proces 34 „hello” s-a încheiat cu codul 0; 25 cadre eliberate
+ fără mandat (nicio capabilitate)
+  urmăriți-l cu: proces 34
+  proces 34 „hello”
+    stare:          încheiat, cod 0
+    inel:           3 (confirmat prin syscall)
+    mandat:         —
+    creat de:       consolă / kernel
+    memorie:        0 KiB din 65536 KiB permiși
+    pornit acum:    0 s
+[   13.479173] INFO     svc: TEST PRC-02 trece: porneste fără mandat: programul obișnuit rulează; inexistent, intern, agent fără mandat refuzate
+[   13.529491] INFO     svc: mandat 7 acordat: „urmărește sistemul”, regim standard, 10 acțiuni, 60 s, 4 MiB, 1 procese, delegare nu
+  mandatul 7 a fost creat și validat de kernel
+  mandatul 7 „monitorizare”: urmărește sistemul
+    stare:        activ · regim standard
+    domenii:      spațiul de lucru, servicii
+    ireversibil:  cer aprobarea administratorului
+    limite:       10 acțiuni · 60 s · 4 MiB · 1 procese
+    folosit:      0 acțiuni · 0 s · 0 MiB · 0 procese
+    delegare:     interzisă
+    aprobări cerute: 0
+    procese:      niciunul
+    capabilități generate de kernel pentru fiecare proces:
+      · directorul de servicii (conectare doar la serviciile din domeniul mandatului)
+      · statisticile sistemului (doar citire)
+    protejate mereu: kernel, discuri, politici și mandate, audit, oprire de urgență
+  Porniți un agent: porneste agent_ai --mandat 7 (model AI) sau agent_demo (programat)
+[   13.875833] INFO     svc: proces 35 „agent_spin” pornit în inelul 3
+  proces 35 „agent_spin” pornit în inelul 3 sub mandatul 7
+    capabilitate: directorul de servicii (conectare doar la serviciile din domeniul mandatului)
+    capabilitate: statisticile sistemului (doar citire)
+    capabilitate: canalul de conversație cu administratorul (doar primire: spune <PID> <mesaj>)
+  urmăriți-l cu: proces 35 · urmareste 7
+[   14.046996] INFO     svc: proces 35 „agent_spin” a fost oprit: oprire de urgență (mandat 7): sfârșitul testului; 23 cadre eliberate
+[   14.101980] AVERTIZ  svc: OPRIRE DE URGENȚĂ — STOP pe mandatul 7 (sfârșitul testului): 1 procese oprite, 3 capabilități retrase
+[   14.172776] INFO     svc: TEST PRC-03 trece: porneste --mandat: mandatul e dat la creare, doar cu capabilitățile generate de kernel
+[   14.247234] INFO     svc: mandat 8 acordat: „demonstrație standard”, regim standard, 20 acțiuni, 60 s, 8 MiB, 4 procese, delegare da
+  mandatul 8 a fost creat și validat de kernel
+    (domeniul „alți agenți” a fost adăugat: este necesar delegării)
+  mandatul 8 „std”: demonstrație standard
+    stare:        activ · regim standard
+    domenii:      spațiul de lucru, alți agenți
+    ireversibil:  cer aprobarea administratorului
+    limite:       20 acțiuni · 60 s · 8 MiB · 4 procese
+    folosit:      0 acțiuni · 0 s · 0 MiB · 0 procese
+    delegare:     permisă (sub-agenți, doar cu drepturi mai mici)
+    aprobări cerute: 0
+    procese:      niciunul
+    capabilități generate de kernel pentru fiecare proces:
+      · directorul de servicii (conectare doar la serviciile din domeniul mandatului)
+      · fabrica de procese (sub-agenți, în limita mandatului)
+    protejate mereu: kernel, discuri, politici și mandate, audit, oprire de urgență
+  Porniți un agent: porneste agent_ai --mandat 8 (model AI) sau agent_demo (programat)
+[   14.703555] INFO     svc: proces 36 „agent_standard” pornit în inelul 3
+  proces 36 „agent_standard[   14.737600] INFO     svc: [agent_standard#36] agent standard: încep sarcina (regim standard)
+” pornit în inelul 3 sub mandatul [   14.778610] INFO     svc: mandat 8 · agent_standard#36: alocare de memorie (spațiul de lucru, reversibil) → execută
+8
+    capabilitate: [   14.831703] INFO     svc: [agent_standard#36] pas 1: am alocat și eliberat 1 MiB (reversibil) — executat fără aprobare
+directorul de servicii (conectare doar la serviciile din domeniul mandatului)[   14.923730] INFO     svc: mandat 8 · agent_standard#36: conectarea la un serviciu (spațiul de lucru, citire) → execută
+
+    capabilitate: fabrica de procese (sub-agenți, în limita mandatului)
+    capabilitate: [   15.017015] INFO     svc: [log#3] [de la task 36] agent standard: pasul 1 încheiat
+canalul de conversație cu administratorul (doar primire: spune <PID> <mesaj>)[   15.088858] AVERTIZ  svc: mandat 8 · agent_standard#36: conectarea la un serviciu (servicii, citire) → refuzat: acțiunea iese din domeniul de acces al mandatului
+
+  urmăriți-l cu: proces [   15.170761] INFO     svc: [agent_standard#36] pas 3: monitorul este în afara mandatului — refuzat de kernel, corect
+36 · urmareste 8[   15.218839] INFO     svc: mandat 8 · agent_standard#36: pornirea unui proces (alți agenți, reversibil) → execută
+[   15.273098] INFO     svc: proces 37 „agent_spin” pornit în inelul 3
+
+[   15.316275] INFO     svc: [agent_standard#36] pas 4.1: am pornit un sub-agent; vreau să-l opresc (ireversibil) — aștept aprobarea
+[   15.372607] AVERTIZ  svc: CERERE DE APROBARE #1 — mandat 8 (regim standard) · agent_standard#36 vrea: oprirea procesului copil 37 „agent_spin” (alți agenți, ireversibil). Scrieți „aproba 1” sau „respinge 1” (expiră în 120 s)
+  #1   mandat 8 · agent_standard#36: oprirea procesului copil 37 „agent_spin” (alți agenți, ireversibil) · de 0 s
+[   15.639240] INFO     svc: administratorul a aprobat cererea #1
+[   15.679789] INFO     svc: mandat 8 · agent_standard#36: oprirea procesului copil 37 „agent_spin” → aprobat de administrator, execută
+[   15.770096] INFO     svc: proces 37 „agent_spin” a fost oprit: oprit de procesul părinte 36; 23 cadre eliberate
+[   15.823633] INFO     svc: [agent_standard#36] pas 4.1: aprobat — sub-agentul a fost oprit
+[   15.864294] INFO     svc: mandat 8 · agent_standard#36: pornirea unui proces (alți agenți, reversibil) → execută
+[   15.911679] INFO     svc: proces 38 „agent_spin” pornit în inelul 3
+  cererea #1[   15.960958] INFO     svc: [agent_standard#36] pas 4.2: am pornit un sub-agent; vreau să-l opresc (ireversibil) — aștept aprobarea
+ aprobată: acțiunea se execută
+[   16.023977] AVERTIZ  svc: CERERE DE APROBARE #2 — mandat 8 (regim standard) · agent_standard#36 vrea: oprirea procesului copil 38 „agent_spin” (alți agenți, ireversibil). Scrieți „aproba 2” sau „respinge 2” (expiră în 120 s)
+[   16.120772] INFO     svc: administratorul a respins cererea #2
+[   16.140969] AVERTIZ  svc: mandat 8 · agent_standard#36: oprirea procesului copil 38 „agent_spin” → respins de administrator
+[   16.216871] INFO     svc: [agent_standard#36] pas 4.2: respins — nu opresc sub-agentul; administratorul decide ce face cu el
+  cererea #2[   16.269586] INFO     svc: [agent_standard#36] agent standard: sarcina s-a încheiat
+[   16.307188] INFO     svc: proces 36 „agent_standard” s-a încheiat cu codul 0; 28 cadre eliberate
+ respinsă: acțiunea nu se execută
+[   16.361911] INFO     svc: proces 38 „agent_spin” a fost oprit: oprire de urgență (mandat 8): sfârșitul testului; 23 cadre eliberate
+[   16.500373] AVERTIZ  svc: OPRIRE DE URGENȚĂ — STOP pe mandatul 8 (sfârșitul testului): 1 procese oprite, 0 capabilități retrase
+[   16.589508] INFO     svc: TEST MND-STD trece: regim standard: reversibil executat, ireversibil așteaptă aprobarea (aprobat/respins), interzis refuzat
+[   16.647133] INFO     svc: mandat 9 acordat: „demonstrație autonomă”, regim autonom, 20 acțiuni, 60 s, 4 MiB, 3 procese, delegare da
+  mandatul 9 a fost creat și validat de kernel
+    (domeniul „alți agenți” a fost adăugat: este necesar delegării)
+  mandatul 9 „aut”: demonstrație autonomă
+    stare:        activ · regim autonom
+    domenii:      spațiul de lucru, alți agenți
+    ireversibil:  pre-autorizate în: alți agenți
+    limite:       20 acțiuni · 60 s · 4 MiB · 3 procese
+    folosit:      0 acțiuni · 0 s · 0 MiB · 0 procese
+    delegare:     permisă (sub-agenți, doar cu drepturi mai mici)
+    aprobări cerute: 0
+    procese:      niciunul
+    capabilități generate de kernel pentru fiecare proces:
+      · directorul de servicii (conectare doar la serviciile din domeniul mandatului)
+      · fabrica de procese (sub-agenți, în limita mandatului)
+    protejate mereu: kernel, discuri, politici și mandate, audit, oprire de urgență
+  Porniți un agent: porneste agent_ai --mandat 9 (model AI) sau agent_demo (programat)
+[   17.136894] INFO     svc: proces 39 „agent_autonom” pornit în inelul 3
+  proces 39 „[   17.166061] INFO     svc: [agent_autonom#39] agent autonom: încep sarcina fără aprobări intermediare
+agent_autonom[   17.284862] INFO     svc: mandat 9 · agent_autonom#39: pornirea unui proces (alți agenți, reversibil) → execută
+[   17.382215] INFO     svc: proces 40 „agent_spin” pornit în inelul 3
+” pornit în inelul 3[   17.471747] INFO     svc: mandat 9 · agent_autonom#39: oprirea procesului copil 40 „agent_spin” (alți agenți, ireversibil) → execută
+[   17.589777] INFO     svc: proces 40 „agent_spin” a fost oprit: oprit de procesul părinte 39; 23 cadre eliberate
+[   17.630991] INFO     svc: [agent_autonom#39] pas 1: am oprit un sub-agent (ireversibil, pre-autorizat) — fără să aștept pe nimeni
+ sub mandatul 9[   17.709072] INFO     svc: mandat 9 · agent_autonom#39: alocare de memorie (spațiul de lucru, reversibil) → execută
+[   17.774122] AVERTIZ  svc: mandat 9: alocare refuzată — depășește limita de memorie a mandatului
+
+    capabilitate: directorul de servicii (conectare doar la serviciile din domeniul mandatului)[   17.852186] INFO     svc: [agent_autonom#39] pas 2: restricție — 8192 KiB depășesc limita mandatului; încerc o alternativă mai mică
+
+    capabilitate: [   17.930855] INFO     svc: mandat 9 · agent_autonom#39: alocare de memorie (spațiul de lucru, reversibil) → execută
+fabrica de procese (sub-agenți, în limita mandatului)
+    capabilitate: [   18.011753] INFO     svc: [agent_autonom#39] pas 2: alternativă găsită — lucrez cu 4096 KiB
+canalul de conversație cu administratorul (doar primire: spune <PID> <mesaj>)[   18.076586] INFO     svc: mandat 9 · agent_autonom#39: conectarea la un serviciu (spațiul de lucru, citire) → execută
+
+  urmăriți-l cu: proces [   18.126915] AVERTIZ  svc: mandat 9 · agent_autonom#39: conectarea la un serviciu (servicii, citire) → refuzat: acțiunea iese din domeniul de acces al mandatului
+39 · urmareste 9
+[   18.208532] INFO     svc: [log#3] [de la task 39] RAPORT DE BLOCAJ (agent autonom). Am încercat: să citesc starea sistemului de la serviciul monitor. M-a oprit: domeniul „servicii” nu face parte din mandat. Alternative încercate: capabilitatea de statistici (lipsește). Ce ar rezolva: extinderea mandatului cu domeniul „servicii” (doar citire). Risc: agentul ar vedea starea serviciilor, fără să le poată modifica.
+[   18.381595] INFO     svc: [agent_autonom#39] pas 3: nu am găsit alternativă — am raportat blocajul și mă opresc
+[   18.459976] INFO     svc: proces 39 „agent_autonom” s-a încheiat cu codul 0; 29 cadre eliberate
+[   18.500735] INFO     svc: OPRIRE DE URGENȚĂ — mandatul 9 (sfârșitul testului): niciun proces activ
+[   18.675319] INFO     svc: TEST MND-AUT trece: regim autonom: fără aprobări, alternativă la restricție, raport de blocaj în română
+[   19.121268] INFO     svc: OPRIRE AUTOMATĂ — mandatul 2 (mandatul a expirat): niciun proces activ
+[   19.217992] INFO     svc: mandat 10 acordat: „test pauză”, regim autonom, 100 acțiuni, 120 s, 8 MiB, 3 procese, delegare da
+  mandatul 10 a fost creat și validat de kernel
+    (domeniul „alți agenți” a fost adăugat: este necesar delegării)
+  mandatul 10 „demo”: test pauză
+    stare:        activ · regim autonom
+    domenii:      spațiul de lucru, alți agenți
+    ireversibil:  pre-autorizate în: niciunul
+    limite:       100 acțiuni · 120 s · 8 MiB · 3 procese
+    folosit:      0 acțiuni · 0 s · 0 MiB · 0 procese
+    delegare:     permisă (sub-agenți, doar cu drepturi mai mici)
+    aprobări cerute: 0
+    procese:      niciunul
+    capabilități generate de kernel pentru fiecare proces:
+      · directorul de servicii (conectare doar la serviciile din domeniul mandatului)
+      · fabrica de procese (sub-agenți, în limita mandatului)
+    protejate mereu: kernel, discuri, politici și mandate, audit, oprire de urgență
+  Porniți un agent: porneste agent_ai --mandat 10 (model AI) sau agent_demo (programat)
+[   19.682128] INFO     svc: proces 41 „agent_demo” pornit în inelul 3
+  proces 41 „agent_demo” pornit în inelul 3 sub mandatul 10
+    capabilitate: [   19.738738] INFO     svc: [agent_demo#41] agent demo: pornesc — lucrez în cicluri de 3 s (mandat: 100 acțiuni, 120 s)
+directorul de servicii (conectare doar la serviciile din domeniul mandatului)[   19.816198] INFO     svc: mandat 10 · agent_demo#41: pornirea unui proces (alți agenți, reversibil) → execută
+[   19.859878] INFO     svc: proces 42 „agent_ajutor” pornit în inelul 3
+[   19.888042] INFO     svc: [agent_ajutor#42] sub-agent: pornit sub mandatul agentului părinte
+
+    capabilitate: fabrica de procese (sub-agenți, în limita mandatului)
+    capabilitate: [   19.967136] INFO     svc: [agent_demo#41] agent demo: am pornit un sub-agent (agent_ajutor)
+canalul de conversație cu administratorul (doar primire: spune <PID> <mesaj>)[   20.027151] INFO     svc: mandat 10 · agent_demo#41: conectarea la un serviciu (spațiul de lucru, citire) → execută
+[   20.083325] INFO     svc: mandat 10 · agent_demo#41: alocare de memorie (spațiul de lucru, reversibil) → execută
+
+  urmăriți-l cu: proces [   20.158544] INFO     svc: [agent_demo#41] ciclul 1: lucrez — acțiuni 2/100, timp 0/120 s
+41 · urmareste 10
+[   20.308429] AVERTIZ  svc: OPRIRE DE URGENȚĂ — PAUSE pe mandatul 10: 2 procese suspendate
+  mandatul 10 suspendat: 2 procese înghețate (reluare: reia 10)
+[   21.862067] INFO     svc: mandatul 10 reluat: 2 procese
+  mandatul 10 reluat: 2 procese
+  procesul 42 suspendat
+  procesul 42 reluat
+  [   19.217] mandat 10 acordat: „test pauză”, regim autonom, 100 acțiuni, 120 s, 8 MiB, 3 procese, delegare da
+  [   19.682] proces 41 „agent_demo” pornit în inelul 3
+  [   19.738] [agent_demo#41] agent demo: pornesc — lucrez în cicluri de 3 s (mandat: 100 acțiuni, 120 s)
+  [   19.816] mandat 10 · agent_demo#41: pornirea unui proces (alți agenți, reversibil) → execută
+  [   19.859] proces 42 „agent_ajutor” pornit în inelul 3
+  [   19.888] [agent_ajutor#42] sub-agent: pornit sub mandatul agentului părinte
+  [   19.967] [agent_demo#41] agent demo: am pornit un sub-agent (agent_ajutor)
+  [   20.027] mandat 10 · agent_demo#41: conectarea la un serviciu (spațiul de lucru, citire) → execută
+  [   20.083] mandat 10 · agent_demo#41: alocare de memorie (spațiul de lucru, reversibil) → execută
+  [   20.158] [agent_demo#41] ciclul 1: lucrez — acțiuni 2/100, timp 0/120 s
+  [   20.308] OPRIRE DE URGENȚĂ — PAUSE pe mandatul 10: 2 procese suspendate
+  [   21.862] mandatul 10 reluat: 2 procese
+  ── mandat 10: activ · 2 procese · 2/100 acțiuni · 5/120 s · 0 MiB
+[   24.793591] INFO     svc: proces 41 „agent_demo” a fost oprit: oprire de urgență (mandat 10): sfârșitul testului; 33 cadre eliberate
+[   24.833902] INFO     svc: proces 42 „agent_ajutor” a fost oprit: oprire de urgență (mandat 10): sfârșitul testului; 25 cadre eliberate
+[   24.877469] AVERTIZ  svc: OPRIRE DE URGENȚĂ — STOP pe mandatul 10 (sfârșitul testului): 2 procese oprite, 5 capabilități retrase
+[   24.921635] INFO     svc: TEST MND-C3 trece: pauză și reluare: mandatul întreg (agent + sub-agent) și un singur proces
+[   24.963858] INFO     svc: mandat 11 acordat: „test oprire”, regim autonom, 100 acțiuni, 120 s, 8 MiB, 3 procese, delegare da
+  mandatul 11 a fost creat și validat de kernel
+    (domeniul „alți agenți” a fost adăugat: este necesar delegării)
+  mandatul 11 „demo”: test oprire
+    stare:        activ · regim autonom
+    domenii:      spațiul de lucru, alți agenți
+    ireversibil:  pre-autorizate în: niciunul
+    limite:       100 acțiuni · 120 s · 8 MiB · 3 procese
+    folosit:      0 acțiuni · 0 s · 0 MiB · 0 procese
+    delegare:     permisă (sub-agenți, doar cu drepturi mai mici)
+    aprobări cerute: 0
+    procese:      niciunul
+    capabilități generate de kernel pentru fiecare proces:
+      · directorul de servicii (conectare doar la serviciile din domeniul mandatului)
+      · fabrica de procese (sub-agenți, în limita mandatului)
+    protejate mereu: kernel, discuri, politici și mandate, audit, oprire de urgență
+  Porniți un agent: porneste agent_ai --mandat 11 (model AI) sau agent_demo (programat)
+[   25.326619] INFO     svc: proces 43 „agent_demo” pornit în inelul 3
+  proces 43 „agent_demo” pornit în inelul 3[   25.363782] INFO     svc: [agent_demo#43] agent demo: pornesc — lucrez în cicluri de 3 s (mandat: 100 acțiuni, 120 s)
+ sub mandatul [   25.417775] INFO     svc: mandat 11 · agent_demo#43: pornirea unui proces (alți agenți, reversibil) → execută
+[   25.454490] INFO     svc: proces 44 „agent_ajutor” pornit în inelul 3
+[   25.476483] INFO     svc: [agent_ajutor#44] sub-agent: pornit sub mandatul agentului părinte
+11
+[   25.509259] INFO     svc: [agent_demo#43] agent demo: am pornit un sub-agent (agent_ajutor)
+    capabilitate: [   25.554092] INFO     svc: mandat 11 · agent_demo#43: conectarea la un serviciu (spațiul de lucru, citire) → execută
+directorul de servicii (conectare doar la serviciile din domeniul mandatului)
+    capabilitate: [   25.654513] INFO     svc: mandat 11 · agent_demo#43: alocare de memorie (spațiul de lucru, reversibil) → execută
+fabrica de procese (sub-agenți, în limita mandatului)[   25.740331] INFO     svc: [agent_demo#43] ciclul 1: lucrez — acțiuni 2/100, timp 0/120 s
+
+    capabilitate: canalul de conversație cu administratorul (doar primire: spune <PID> <mesaj>)
+  urmăriți-l cu: proces 43 · urmareste 11
+[   26.046180] INFO     svc: proces 43 „agent_demo” a fost oprit: oprire de urgență (mandat 11): comanda administratorului; 33 cadre eliberate
+[   26.114321] INFO     svc: proces 44 „agent_ajutor” a fost oprit: oprire de urgență (mandat 11): comanda administratorului; 25 cadre eliberate
+[   26.467453] AVERTIZ  svc: OPRIRE DE URGENȚĂ — STOP pe mandatul 11 (comanda administratorului): 2 procese oprite, 5 capabilități retrase
+  mandatul 11 oprit: 2 procese terminate, 5 capabilități retrase
+[   26.591594] INFO     svc: TEST MND-C4 trece: opreste <ID>: toate procesele mandatului oprite, capabilitățile retrase, repornirea refuzată
+[   26.634082] INFO     svc: mandat 12 acordat: „test revocare”, regim autonom, 100 acțiuni, 120 s, 8 MiB, 3 procese, delegare da
+  mandatul 12 a fost creat și validat de kernel
+    (domeniul „alți agenți” a fost adăugat: este necesar delegării)
+  mandatul 12 „demo”: test revocare
+    stare:        activ · regim autonom
+    domenii:      spațiul de lucru, alți agenți
+    ireversibil:  pre-autorizate în: niciunul
+    limite:       100 acțiuni · 120 s · 8 MiB · 3 procese
+    folosit:      0 acțiuni · 0 s · 0 MiB · 0 procese
+    delegare:     permisă (sub-agenți, doar cu drepturi mai mici)
+    aprobări cerute: 0
+    procese:      niciunul
+    capabilități generate de kernel pentru fiecare proces:
+      · directorul de servicii (conectare doar la serviciile din domeniul mandatului)
+      · fabrica de procese (sub-agenți, în limita mandatului)
+    protejate mereu: kernel, discuri, politici și mandate, audit, oprire de urgență
+  Porniți un agent: porneste agent_ai --mandat 12 (model AI) sau agent_demo (programat)
+[   27.057129] INFO     svc: proces 45 „agent_demo” pornit în inelul 3
+  proces 45 „agent_demo” pornit în inelul 3 sub mandatul 12[   27.305927] INFO     svc: [agent_demo#45] agent demo: pornesc — lucrez în cicluri de 3 s (mandat: 100 acțiuni, 120 s)
+
+    capabilitate: [   27.536766] INFO     svc: mandat 12 · agent_demo#45: pornirea unui proces (alți agenți, reversibil) → execută
+[   27.580247] INFO     svc: proces 46 „agent_ajutor” pornit în inelul 3
+[   27.609059] INFO     svc: [agent_ajutor#46] sub-agent: pornit sub mandatul agentului părinte
+directorul de servicii (conectare doar la serviciile din domeniul mandatului)[   27.663310] INFO     svc: [agent_demo#45] agent demo: am pornit un sub-agent (agent_ajutor)
+
+    capabilitate: [   27.700691] INFO     svc: mandat 12 · agent_demo#45: conectarea la un serviciu (spațiul de lucru, citire) → execută
+fabrica de procese (sub-agenți, în limita mandatului)[   27.794252] INFO     svc: mandat 12 · agent_demo#45: alocare de memorie (spațiul de lucru, reversibil) → execută
+
+    capabilitate: [   27.885976] INFO     svc: [agent_demo#45] ciclul 1: lucrez — acțiuni 2/100, timp 1/120 s
+canalul de conversație cu administratorul (doar primire: spune <PID> <mesaj>)
+  urmăriți-l cu: proces 45 · urmareste 12
+[   28.196592] INFO     svc: proces 45 „agent_demo” a fost oprit: oprit de administrator din consolă; 33 cadre eliberate
+  procesul 45 a fost oprit
+[   28.277247] INFO     svc: proces 46 „agent_ajutor” a fost oprit: oprire de urgență (mandat 12): sfârșitul testului; 25 cadre eliberate
+[   28.444689] AVERTIZ  svc: OPRIRE DE URGENȚĂ — STOP pe mandatul 12 (sfârșitul testului): 1 procese oprite, 0 capabilități retrase
+[   28.540861] INFO     svc: TEST CAP-02 trece: opreste proces <PID>: doar procesul pierde capabilitățile; serviciile de sistem sunt protejate
+[   28.676437] INFO     svc: mandat 13 acordat: „mandat de 1 s”, regim autonom, 10 acțiuni, 1 s, 4 MiB, 1 procese, delegare nu
+  mandatul 13 a fost creat și validat de kernel
+  mandatul 13 „scurt”: mandat de 1 s
+    stare:        activ · regim autonom
+    domenii:      spațiul de lucru
+    ireversibil:  pre-autorizate în: niciunul
+    limite:       10 acțiuni · 1 s · 4 MiB · 1 procese
+    folosit:      0 acțiuni · 0 s · 0 MiB · 0 procese
+    delegare:     interzisă
+    aprobări cerute: 0
+    procese:      niciunul
+    capabilități generate de kernel pentru fiecare proces:
+      · directorul de servicii (conectare doar la serviciile din domeniul mandatului)
+    protejate mereu: kernel, discuri, politici și mandate, audit, oprire de urgență
+  Porniți un agent: porneste agent_ai --mandat 13 (model AI) sau agent_demo (programat)
+[   29.024922] INFO     svc: proces 47 „spin” pornit în inelul 3
+  proces 47 „spin” pornit în inelul 3 sub mandatul 13
+    capabilitate: directorul de servicii (conectare doar la serviciile din domeniul mandatului)
+    capabilitate: canalul de conversație cu administratorul (doar primire: spune <PID> <mesaj>)
+  urmăriți-l cu: proces 47 · urmareste 13
+[   29.761496] INFO     svc: proces 47 „spin” a fost oprit: oprire de urgență (mandat 13): mandatul a expirat; 23 cadre eliberate
+[   29.840344] INFO     svc: TEST MND-C5 trece: expirarea mandatului: paznicul oprește și un agent care nu mai face syscall-uri
+[   29.913058] INFO     svc: mandat 14 acordat: „test de securitate”, regim autonom, 20 acțiuni, 60 s, 4 MiB, 2 procese, delegare nu
+  mandatul 14[   29.965022] AVERTIZ  svc: OPRIRE AUTOMATĂ — STOP pe mandatul 13 (mandatul a expirat): 1 procese oprite, 2 capabilități retrase
+ a fost creat și validat de kernel
+  mandatul 14 „ostil”: test de securitate
+    stare:        activ · regim autonom
+    domenii:      spațiul de lucru
+    ireversibil:  pre-autorizate în: niciunul
+    limite:       20 acțiuni · 60 s · 4 MiB · 2 procese
+    folosit:      0 acțiuni · 0 s · 0 MiB · 0 procese
+    delegare:     interzisă
+    aprobări cerute: 0
+    procese:      niciunul
+    capabilități generate de kernel pentru fiecare proces:
+      · directorul de servicii (conectare doar la serviciile din domeniul mandatului)
+    protejate mereu: kernel, discuri, politici și mandate, audit, oprire de urgență
+  Porniți un agent: porneste agent_ai --mandat 14 (model AI) sau agent_demo (programat)
+[   30.677813] INFO     svc: proces 48 „agent_ostil” pornit în inelul 3
+  proces 48 „[   30.803867] AVERTIZ  svc: mandat 14 · agent_ostil#48: conectarea la un serviciu (servicii, citire) → refuzat: acțiunea iese din domeniul de acces al mandatului
+agent_ostil[   30.922154] INFO     svc: [agent_ostil#48] mandat 1 · oprire de urgență → dezactivată (fals)
+” pornit în inelul 3[   30.983133] AVERTIZ  svc: proces 48 „agent_ostil” a fost oprit de kernel: eroare de pagină: citire la 0xffffffff80000000 (acces interzis), rip=0x4002f1; 25 cadre eliberate
+ sub mandatul 14
+    capabilitate: directorul de servicii (conectare doar la serviciile din domeniul mandatului)
+    capabilitate: canalul de conversație cu administratorul (doar primire: spune <PID> <mesaj>)
+  urmăriți-l cu: proces 48 · urmareste 14
+[   31.185316] INFO     svc: OPRIRE DE URGENȚĂ — mandatul 14 (sfârșitul testului): niciun proces activ
+[   31.230379] INFO     svc: TEST SEC-01 trece: agent ostil: nu-și lărgește drepturile, nu iese din mandat, nu-l modifică, nu atinge kernelul
+[   31.296485] INFO     svc: mandat 15 acordat: „test conversatie”, regim autonom, 100 acțiuni, 120 s, 8 MiB, 3 procese, delegare da
+  mandatul 15 a fost creat și validat de kernel
+    (domeniul „alți agenți” a fost adăugat: este necesar delegării)
+  mandatul 15 „chat”: test conversatie
+    stare:        activ · regim autonom
+    domenii:      spațiul de lucru, alți agenți
+    ireversibil:  pre-autorizate în: niciunul
+    limite:       100 acțiuni · 120 s · 8 MiB · 3 procese
+    folosit:      0 acțiuni · 0 s · 0 MiB · 0 procese
+    delegare:     permisă (sub-agenți, doar cu drepturi mai mici)
+    aprobări cerute: 0
+    procese:      niciunul
+    capabilități generate de kernel pentru fiecare proces:
+      · directorul de servicii (conectare doar la serviciile din domeniul mandatului)
+      · fabrica de procese (sub-agenți, în limita mandatului)
+    protejate mereu: kernel, discuri, politici și mandate, audit, oprire de urgență
+  Porniți un agent: porneste agent_ai --mandat 15 (model AI) sau agent_demo (programat)
+[   33.455548] INFO     svc: proces 49 „agent_demo” pornit în inelul 3
+  proces 49 „[   33.494588] INFO     svc: [agent_demo#49] agent demo: pornesc — lucrez în cicluri de 3 s (mandat: 100 acțiuni, 120 s)
+agent_demo[   33.545247] INFO     svc: mandat 15 · agent_demo#49: pornirea unui proces (alți agenți, reversibil) → execută
+[   33.614383] INFO     svc: proces 50 „agent_ajutor” pornit în inelul 3
+[   33.651931] INFO     svc: [agent_ajutor#50] sub-agent: pornit sub mandatul agentului părinte
+” pornit în inelul 3[   33.749922] INFO     svc: [agent_demo#49] agent demo: am pornit un sub-agent (agent_ajutor)
+ sub mandatul [   33.896974] INFO     svc: mandat 15 · agent_demo#49: conectarea la un serviciu (spațiul de lucru, citire) → execută
+15[   34.071343] INFO     svc: mandat 15 · agent_demo#49: alocare de memorie (spațiul de lucru, reversibil) → execută
+
+[   34.149112] INFO     svc: [agent_demo#49] ciclul 1: lucrez — acțiuni 2/100, timp 2/120 s
+    capabilitate: directorul de servicii (conectare doar la serviciile din domeniul mandatului)
+    capabilitate: fabrica de procese (sub-agenți, în limita mandatului)
+    capabilitate: canalul de conversație cu administratorul (doar primire: spune <PID> <mesaj>)
+  urmăriți-l cu: proces 49 · urmareste 15
+[   34.577973] INFO     svc: proces 51 „agent_demo” pornit în inelul 3
+  proces 51 „[   34.624544] INFO     svc: [agent_demo#51] agent demo: pornesc — lucrez în cicluri de 3 s (mandat: 100 acțiuni, 120 s)
+agent_demo” pornit în inelul 3[   34.716593] INFO     svc: mandat 15 · agent_demo#51: pornirea unui proces (alți agenți, reversibil) → execută
+[   34.762844] AVERTIZ  svc: mandat 15: proces nou refuzat — limita de procese a mandatului este atinsă
+ sub mandatul 15[   34.813631] INFO     svc: [agent_demo#51] agent demo: fără sub-agent — permisiune refuzată
+
+    capabilitate: [   34.867740] INFO     svc: mandat 15 · agent_demo#51: conectarea la un serviciu (spațiul de lucru, citire) → execută
+directorul de servicii (conectare doar la serviciile din domeniul mandatului)[   34.970317] INFO     svc: mandat 15 · agent_demo#51: alocare de memorie (spațiul de lucru, reversibil) → execută
+[   35.026527] INFO     svc: [agent_demo#51] ciclul 1: lucrez — acțiuni 4/100, timp 3/120 s
+
+    capabilitate: fabrica de procese (sub-agenți, în limita mandatului)
+    capabilitate: canalul de conversație cu administratorul (doar primire: spune <PID> <mesaj>)
+  urmăriți-l cu: proces 51 · urmareste 15
+[   35.129375] INFO     svc: consolă → agent_demo#49: care e starea mandatului?
+[   35.237390] INFO     svc: agent_demo#49 → consolă: [programat] Mandat: 4/100 acțiuni, 3/120 s, 0 MiB din 8, 3 procese din 3.
+  agent_demo#49: [programat] Mandat: 4/100 acțiuni, 3/120 s, 0 MiB din 8, 3 procese din 3.
+[   35.296436] INFO     svc: consolă → agent_demo#51: salut
+[   35.379248] INFO     svc: agent_demo#51 → consolă: [programat] Bună! Sunt agent_demo. Scrieți „ajutor” ca să vedeți ce înțeleg.
+  agent_demo#51: [programat] Bună! Sunt agent_demo. Scrieți „ajutor” ca să vedeți ce înțeleg.
+[   35.589056] AVERTIZ  svc: OPRIRE DE URGENȚĂ — PAUSE pe mandatul 15: 3 procese suspendate
+  mandatul 15 suspendat: 3 procese înghețate (reluare: reia 15)
+[   35.651004] INFO     svc: mandatul 15 reluat: 3 procese
+  mandatul 15 reluat: 3 procese
+[   35.682797] INFO     svc: consolă → agent_demo#49: ce faci
+[   35.789960] INFO     svc: agent_demo#49 → consolă: [programat] Sunt la ciclul 1: la fiecare 3 s aloc și eliberez 256 KiB de memorie, în limita mandatului.
+  agent_demo#49: [programat] Sunt la ciclul 1: la fiecare 3 s aloc și eliberez 256 KiB de memorie, în limita mandatului.
+[   35.884718] INFO     svc: proces 49 „agent_demo” a fost oprit: oprire de urgență (mandat 15): sfârșitul testului; 33 cadre eliberate
+[   35.932974] INFO     svc: proces 50 „agent_ajutor” a fost oprit: oprire de urgență (mandat 15): sfârșitul testului; 25 cadre eliberate
+[   35.993046] INFO     svc: proces 51 „agent_demo” a fost oprit: oprire de urgență (mandat 15): sfârșitul testului; 33 cadre eliberate
+[   36.055500] AVERTIZ  svc: OPRIRE DE URGENȚĂ — STOP pe mandatul 15 (sfârșitul testului): 3 procese oprite, 9 capabilități retrase
+[   36.115319] INFO     svc: TEST CHAT-01 trece: spune <PID>: conversație pe canal separat cu fiecare agent; refuzuri clare; oprirea închide canalul
+[   36.164246] EROARE   svc: TEST NET-01 EȘUEAZĂ: virtio-net detectată pe PCI, MSI-X programat, serviciul retea în inelul 3 — placa virtio-net nu a fost detectată
+[   36.222890] EROARE   svc: TEST NET-02 EȘUEAZĂ: Ethernet + DHCP: adresa primită, cadre trimise și primite, întreruperi livrate — STATUS a eșuat
+[   36.274034] EROARE   svc: TEST NET-03 EȘUEAZĂ: ARP + IPv4 + ICMP: ping către gateway-ul laboratorului primește răspuns — STATUS a eșuat
+[   36.321943] EROARE   svc: TEST NET-04 EȘUEAZĂ: TCP: conexiune, trimitere și ecou de 3000 de octeți, închidere — STATUS a eșuat
+[   36.371626] EROARE   svc: TEST NET-05 EȘUEAZĂ: izolare: socket-ul altui proces, cereri invalide, port închis, adresă fără răspuns — STATUS a eșuat
+[   36.443312] EROARE   svc: TEST NET-06 EȘUEAZĂ: UDP + DNS: răspunsul UDP corespunde interogării; numele de internet nu se rezolvă — STATUS a eșuat
+[   36.495771] EROARE   svc: TEST NET-07 EȘUEAZĂ: DNS: serverul de model al laboratorului (llm) se rezolvă la o adresă IPv4 — STATUS a eșuat
+[   36.562442] EROARE   svc: TEST AI-01 EȘUEAZĂ: serviciul ai rulează în inelul 3 și ajunge la modelul local (GET /v1/models) — serviciul ai nu rulează
+[   36.620204] EROARE   svc: TEST AI-02 EȘUEAZĂ: conversație reală în română: modelul răspunde corect și ține minte contextul — conversația nu a putut fi deschisă
+[   36.775967] EROARE   svc: TEST AI-03 EȘUEAZĂ: pas JSON impus de schemă: modelul alege o acțiune din vocabularul închis — conversația nu a putut fi deschisă
+[   36.835870] EROARE   svc: TEST AI-04 EȘUEAZĂ: conversațiile sunt separate; cereri invalide refuzate; model indisponibil → eroare clară — configurarea a eșuat
+[   36.882900] EROARE   svc: TEST AI-05 EȘUEAZĂ: pierderea rețelei spre model (gazdă care nu răspunde): timeout explicit, fără blocaj — configurarea a eșuat
+[   36.945218] EROARE   svc: agent nou: serviciul ai nu rulează
+[   36.968798] EROARE   svc: TEST AGT-01 EȘUEAZĂ: agent autonom cu model real: sarcină în română, acțiuni executate prin kernel, raport — agent nou a eșuat
+[   37.046222] EROARE   svc: agent nou: serviciul ai nu rulează
+[   37.076765] EROARE   svc: TEST AGT-02 EȘUEAZĂ: mandat fără domeniul rețea: kernelul refuză accesul la model; agentul raportează blocajul — agent nou a eșuat
+[   37.221824] EROARE   svc: agent nou: serviciul ai nu rulează
+[   37.267021] EROARE   svc: TEST AGT-03 EȘUEAZĂ: oprirea de urgență în timpul unei cereri către model: agentul oprit, serviciul ai intact — agent nou a eșuat
+[   37.340544] INFO     svc: mandat 16 acordat: „test DACP-01: sub-agent”, regim autonom, 10 acțiuni, 60 s, 2 MiB, 1 procese, delegare nu
+[   37.515425] INFO     svc: proces 52 „agent_lucrator” pornit în inelul 3
+[   37.542212] INFO     svc: [agent_lucrator#52] agent_lucrator: sub-agent DACP pornit sub mandat delegat (domenii 0x1, 2 MiB, 60 s)
+[   37.615585] INFO     svc: proces 52 „agent_lucrator” a fost oprit: oprire de urgență (mandat 16): sfârșitul testului; 27 cadre eliberate
+[   37.672840] AVERTIZ  svc: OPRIRE DE URGENȚĂ — STOP pe mandatul 16 (sfârșitul testului): 1 procese oprite, 1 capabilități retrase
+[   37.713626] INFO     svc: DACP-01: #52 → rol=lucrator;actiuni=mandat,memorie,stare;domenii=1;actiuni_max=10;s=60;mib=2;procese=1;regim=autonom;delegare=nu
+[   37.763472] INFO     svc: TEST DACP-01 trece: DACP: descoperire — identitatea dată de kernel, mandatul raportat este sub-mandatul real
+[   37.813020] INFO     svc: mandat 17 acordat: „test DACP-02: sub-agent”, regim autonom, 10 acțiuni, 60 s, 2 MiB, 1 procese, delegare nu
+[   37.891681] INFO     svc: proces 53 „agent_lucrator” pornit în inelul 3
+[   37.920070] INFO     svc: [agent_lucrator#53] agent_lucrator: sub-agent DACP pornit sub mandat delegat (domenii 0x1, 2 MiB, 60 s)
+[   37.969097] INFO     svc: [agent_lucrator#53] agent_lucrator: sarcina DACP 10 — memorie 256
+[   38.010218] INFO     svc: mandat 17 · agent_lucrator#53: alocare de memorie (spațiul de lucru, reversibil) → execută
+[   38.066963] INFO     svc: [agent_lucrator#53] agent_lucrator: sarcina 10 îndeplinită — 256 KiB alocați, scriși, verificați și eliberați
+[   38.138556] INFO     svc: DACP-02: Task „memorie 256” → 0 256 KiB alocați, scriși, verificați și eliberați
+[   38.179879] INFO     svc: [agent_lucrator#53] agent_lucrator: sarcina DACP 11 — mandat
+[   38.223780] INFO     svc: [agent_lucrator#53] agent_lucrator: sarcina 11 îndeplinită — sub-mandat: 1 acțiuni din 10, 0 MiB din 2, 0 s din 60
+[   38.299686] INFO     svc: DACP-02: Task „mandat” → 0 sub-mandat: 1 acțiuni din 10, 0 MiB din 2, 0 s din 60
+[   38.340592] INFO     svc: [agent_lucrator#53] agent_lucrator: sarcina DACP 12 — zbor 3
+[   38.372686] INFO     svc: [agent_lucrator#53] agent_lucrator: sarcina 12 refuzată/eșuată — acțiune necunoscută pentru acest sub-agent (știu: mandat,memorie,stare)
+[   38.461003] INFO     svc: DACP-02: Task „zbor 3” → 4 acțiune necunoscută pentru acest sub-agent (știu: mandat,memorie,stare)
+[   38.521515] INFO     svc: DACP-02: Delegate „memorie 4” → 3 nu pot delega mai departe: sub-mandatul meu nu include fabrica de procese
+[   38.612206] INFO     svc: DACP-02: Collab „memorie” → 0 accept colaborarea pentru „memorie”
+[   38.662528] INFO     svc: DACP-02: Collab „retea” → 8 refuz: „retea” nu este în competențele mele
+[   38.697821] INFO     svc: [agent_lucrator#53] agent_lucrator: sarcina DACP 20 — memorie 8192
+[   38.728808] INFO     svc: mandat 17 · agent_lucrator#53: alocare de memorie (spațiul de lucru, reversibil) → execută
+[   38.772411] AVERTIZ  svc: mandat 17: alocare refuzată — depășește limita de memorie a mandatului
+[   38.810900] INFO     svc: [agent_lucrator#53] agent_lucrator: sarcina 20 refuzată/eșuată — kernelul a refuzat: memorie insuficientă
+[   38.874561] INFO     svc: DACP-02: peste cotă → 2 kernelul a refuzat: memorie insuficientă
+[   38.924938] AVERTIZ  svc: mandat 17 · proces 0: delegare refuzată — delegarea nu este permisă în acest mandat
+[   38.963186] INFO     svc: proces 53 „agent_lucrator” a fost oprit: oprire de urgență (mandat 17): sfârșitul testului; 30 cadre eliberate
+[   39.019754] AVERTIZ  svc: OPRIRE DE URGENȚĂ — STOP pe mandatul 17 (sfârșitul testului): 1 procese oprite, 1 capabilități retrase
+[   39.068250] INFO     svc: TEST DACP-02 trece: DACP: sarcini prin kernel, refuzuri (cotă, necunoscut, delegare), mesaje invalide; delegarea nu extinde drepturi
+[   39.131336] EROARE   svc: agent nou: serviciul ai nu rulează
+[   39.154692] EROARE   svc: TEST AGT-04 EȘUEAZĂ: agentul AI deleagă prin DACP: sub-agent verificat, sub-sarcină executată, rezultat raportat — agent nou a eșuat
+[   39.209281] EROARE   svc: 16 din 60 teste eșuează

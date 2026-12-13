@@ -21,10 +21,11 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt::Write;
 use djenner_rt::abi::ai;
+use djenner_rt::abi::dacp;
 use djenner_rt::abi::error::ErrorCode;
 use djenner_rt::abi::ipc::{MESSAGE_MAX, MessageFlags, label};
 use djenner_rt::abi::learn::{Episode, Fact, Outcome};
-use djenner_rt::abi::mandate::Mode;
+use djenner_rt::abi::mandate::{Domain, Limits, Mandate, Mode, Scope};
 use djenner_rt::abi::net;
 use djenner_rt::{AgentCaps, Handle, MandateInfo};
 
@@ -70,6 +71,13 @@ impl Memory {
     }
 }
 
+struct Worker {
+    channel: Handle,
+    task: Handle,
+    pid: u32,
+    next_task: u32,
+}
+
 struct Agent {
     pid_hint: String,
     info: MandateInfo,
@@ -79,7 +87,8 @@ struct Agent {
     net: Option<Handle>,
     chat_conv: u32,
     task_conv: u32,
-    subagent: Option<Handle>,
+    /// Sub-agentul DACP: canalul, handle-ul procesului, PID-ul verificat, numărul sarcinii.
+    worker: Option<Worker>,
     memory: Memory,
     task: Option<String>,
     report: Option<String>,
@@ -371,26 +380,15 @@ impl Agent {
             "dns" => self
                 .resolve(arg)
                 .map(|ip| format!("{} → {}", arg.trim(), ip_txt(&ip))),
-            "subagent" => match self.caps.factory {
-                None => Err((
-                    Outcome::Refused,
-                    "mandatul nu permite delegarea (nu am fabrica de procese)".to_string(),
-                )),
-                Some(f) => djenner_rt::process_create(f, "agent_ajutor", &[], None)
-                    .map(|t| {
-                        self.subagent = Some(t);
-                        "sub-agentul agent_ajutor a pornit".to_string()
-                    })
-                    .map_err(|e| refused(e, "pornirea sub-agentului")),
-            },
-            "opreste_subagent" => match self.subagent {
+            "delega" => self.delegate(arg),
+            "opreste_subagent" => match self.worker.take() {
                 None => Err((Outcome::Failed, "nu am niciun sub-agent pornit".to_string())),
-                Some(t) => djenner_rt::process_terminate(t)
-                    .map(|()| {
-                        self.subagent = None;
-                        "sub-agentul a fost oprit".to_string()
-                    })
-                    .map_err(|e| refused(e, "oprirea sub-agentului")),
+                Some(w) => {
+                    let r = djenner_rt::process_terminate(w.task);
+                    let _ = djenner_rt::handle_close(w.channel);
+                    r.map(|()| format!("sub-agentul #{} a fost oprit", w.pid))
+                        .map_err(|e| refused(e, "oprirea sub-agentului"))
+                }
             },
             _ => Err((
                 Outcome::Proposed,
@@ -664,6 +662,155 @@ impl Agent {
     }
 }
 
+impl Agent {
+    /// Un apel DACP către sub-agent; verifică identitatea (PID pus de kernel) și antetul.
+    fn dacp_call(
+        &mut self,
+        kind: dacp::Kind,
+        content: &str,
+    ) -> Result<(u8, String), (Outcome, String)> {
+        let w = self
+            .worker
+            .as_mut()
+            .ok_or((Outcome::Failed, "nu am sub-agent".to_string()))?;
+        w.next_task += 1;
+        let id = w.next_task;
+        let mut out = [0u8; dacp::Header::SIZE + dacp::MAX_CONTENT];
+        let n = dacp::encode(kind, id, 0, content, &mut out);
+        let mut reply = [0u8; MESSAGE_MAX];
+        let m = djenner_rt::call(w.channel, dacp::LABEL, &out[..n], &mut reply).map_err(|e| {
+            (
+                Outcome::Failed,
+                format!("sub-agentul nu răspunde ({})", e.description_ro()),
+            )
+        })?;
+        if w.pid != 0 && m.sender != w.pid {
+            return Err((
+                Outcome::Refused,
+                format!("răspuns de la procesul {}, nu de la sub-agent", m.sender),
+            ));
+        }
+        w.pid = m.sender;
+        let body = &reply[djenner_rt::abi::ipc::HEADER_SIZE..][..m.payload_len as usize];
+        let (h, text) = dacp::decode(body)
+            .map_err(|_| (Outcome::Failed, "răspuns DACP invalid".to_string()))?;
+        if h.kind != dacp::Kind::Result || h.task != id {
+            return Err((
+                Outcome::Failed,
+                "răspuns DACP necorelat cu sarcina".to_string(),
+            ));
+        }
+        Ok((h.status, text.to_string()))
+    }
+
+    /// Pornește sub-agentul DACP sub un sub-mandat mai restrâns și îl verifică.
+    fn spawn_worker(&mut self) -> Result<(), (Outcome, String)> {
+        let f = self.caps.factory.ok_or((
+            Outcome::Refused,
+            "mandatul nu permite delegarea (nu am fabrica de procese)".to_string(),
+        ))?;
+        let q = djenner_rt::mandate_query().map_err(|e| refused(e, "mandatul"))?;
+        let p = q.mandate;
+        let child = Mandate {
+            mode: p.mode,
+            scope: if p.scope.contains(Domain::Workspace) {
+                Scope::of(&[Domain::Workspace])
+            } else {
+                Scope::EMPTY
+            },
+            irreversible: Scope::EMPTY,
+            limits: Limits {
+                max_actions: 20.min(p.limits.max_actions.saturating_sub(q.usage.actions)),
+                max_duration_s: 120.min(p.limits.max_duration_s.saturating_sub(q.usage.elapsed_s)),
+                max_memory_mib: 2,
+                max_processes: 1,
+            },
+        };
+        let (mine, theirs) =
+            djenner_rt::channel_create().map_err(|e| refused(e, "canalul DACP"))?;
+        let task = match djenner_rt::process_create(f, "agent_lucrator", &[theirs], Some(&child)) {
+            Ok(t) => t,
+            Err(e) => {
+                let _ = djenner_rt::handle_close(mine);
+                let _ = djenner_rt::handle_close(theirs);
+                return Err(refused(e, "pornirea sub-agentului (delegarea)"));
+            }
+        };
+        self.worker = Some(Worker {
+            channel: mine,
+            task,
+            pid: 0,
+            next_task: 0,
+        });
+        // Descoperire: sub-agentul raportează mandatul văzut de kernel; trebuie să fie
+        // exact sub-mandatul delegat (deci nu mai larg decât al nostru).
+        let r = self.dacp_call(dacp::Kind::Discover, "");
+        let verified = match &r {
+            Ok((0, c)) => {
+                let num = |k: &str| dacp::field(c, k).and_then(|v| v.parse::<u64>().ok());
+                num("domenii") == Some(u64::from(child.scope.bits()))
+                    && num("mib") == Some(u64::from(child.limits.max_memory_mib))
+                    && num("actiuni_max") == Some(u64::from(child.limits.max_actions))
+                    && dacp::field(c, "delegare") == Some("nu")
+            }
+            _ => false,
+        };
+        let pid = self.worker.as_ref().map_or(0, |w| w.pid);
+        if !verified {
+            if let Some(w) = self.worker.take() {
+                let _ = djenner_rt::process_terminate(w.task);
+                let _ = djenner_rt::handle_close(w.channel);
+            }
+            return Err((
+                Outcome::Failed,
+                "sub-agentul nu a confirmat sub-mandatul delegat".to_string(),
+            ));
+        }
+        let caps = r.map(|(_, c)| c).unwrap_or_default();
+        djenner_rt::logf!(
+            "{}: sub-agent DACP #{pid} verificat (identitate de la kernel, sub-mandat confirmat): {caps}",
+            self.pid_hint
+        );
+        self.memory.learn(
+            "sub-agentul DACP".to_string(),
+            format!(
+                "#{pid}, știe: {}",
+                dacp::field(&caps, "actiuni").unwrap_or("?")
+            ),
+        );
+        Ok(())
+    }
+
+    /// Acțiunea `delega`: sub-sarcina e trimisă prin DACP; rezultatul vine de la sub-agent,
+    /// care a fost verificat de kernel față de sub-mandatul lui.
+    fn delegate(&mut self, arg: &str) -> Result<String, (Outcome, String)> {
+        if self.worker.is_none() {
+            self.spawn_worker()?;
+        }
+        let (status, text) = self.dacp_call(dacp::Kind::Task, arg.trim())?;
+        let pid = self.worker.as_ref().map_or(0, |w| w.pid);
+        match status {
+            0 => Ok(format!("sub-agentul #{pid} (DACP): {text}")),
+            s => {
+                let e = ErrorCode::from_raw(u32::from(s));
+                let o = if e == Some(ErrorCode::PermissionDenied) || e == Some(ErrorCode::NoMemory)
+                {
+                    Outcome::Refused
+                } else {
+                    Outcome::Failed
+                };
+                Err((
+                    o,
+                    format!(
+                        "sub-agentul #{pid} (DACP): {text} ({})",
+                        e.map_or("cod necunoscut", ErrorCode::description_ro)
+                    ),
+                ))
+            }
+        }
+    }
+}
+
 /// Un refuz al kernelului (mandat / capabilitate) sau un eșec, cu explicația în română.
 fn refused(e: ErrorCode, what: &str) -> (Outcome, String) {
     match e {
@@ -697,7 +844,7 @@ fn main() -> i64 {
         net: None,
         chat_conv: 0,
         task_conv: 0,
-        subagent: None,
+        worker: None,
         memory: Memory {
             episodes: Vec::new(),
             facts: Vec::new(),

@@ -15,7 +15,8 @@ kernel la fiecare acțiune, domenii protejate, oprire de urgență independentă
 | Să acceseze internetul | rețeaua `lab` este internă; DNS-ul nu rezolvă nume externe | NET-05, NET-06 |
 | Să ocupe socket-urile altora | `retea`: socket-uri pe PID, 8 pe proces, 32 total | NET-05 |
 | Să blocheze consola | `vorbeste` se anulează cu o tastă; `opreste` funcționează oricând | AGT-03 |
-| Delegare cu drepturi mai mari | sub-agentul moștenește mandatul; fabrica doar cu delegare | MND, PRC-03 |
+| Delegare cu drepturi mai mari | sub-mandatul e verificat de kernel față de părinte; sub-agentul nu primește fabrica | MND, PRC-03, DACP-02 |
+| Să se dea drept alt agent în DACP | expeditorul e pus de kernel; sub-agentul acceptă doar părintele | DACP-01 |
 
 ## Rețea
 * Implicit **fără internet**: QEMU folosește slirp `restrict=on`; în laborator (`DJENNER_LAB=1`)

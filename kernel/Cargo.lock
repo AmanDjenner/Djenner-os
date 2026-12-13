@@ -12,7 +12,7 @@ version = "0.0.1"
 
 [[package]]
 name = "djenner-kernel"
-version = "0.3.0-beta.1"
+version = "0.3.0"
 dependencies = [
  "djenner-abi",
  "djenner-elf",

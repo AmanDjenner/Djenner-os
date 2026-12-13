@@ -73,7 +73,7 @@ publică în `docs/benchmarks/` doar după măsurare.
 | Agent de durată pentru test manual (`agent_demo` + `agent_ajutor`) | demonstrație manuală în VM | gata |
 | ROLLBACK | — | **neimplementat** (fără instantanee) |
 
-## v0.3 — Rețea, comunicare AI și model local (în lucru)
+## v0.3 — Rețea, comunicare AI și model local (verificat în QEMU)
 | Criteriu | Verificare | Stare |
 |---|---|---|
 | Driver virtio-net în user space (PCI, virtqueues, MSI-X, reset) | NET-01, NET-02 | gata |
@@ -82,7 +82,7 @@ publică în `docs/benchmarks/` doar după măsurare.
 | Serviciul AI cu llama.cpp real, conversații separate, erori, deconectare | AI-01…AI-05 | gata |
 | Runtime de agent: sarcină → model → acțiuni verificate de kernel → raport | AGT-01…AGT-03 | gata |
 | Memorie episodică / semantică (fără învățare neuronală) | AGT-01 (istoric) | gata (nepersistentă) |
-| DACP între agenți | format testat în ABI | **parțial** (schimbul efectiv lipsește) |
+| DACP între agenți: descoperire, sarcini, rezultate, colaborare, delegare, verificarea identității și a mandatului | DACP-01, DACP-02, AGT-04 | gata (părinte → sub-agent) |
 | Streaming al răspunsurilor | — | **neimplementat** |
 | virtio-blk + sistem de fișiere | — | mutat în v0.4 |
 

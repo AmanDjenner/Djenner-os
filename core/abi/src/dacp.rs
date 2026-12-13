@@ -94,6 +94,46 @@ impl Header {
     }
 }
 
+/// Conținutul maxim al unui mesaj (lungimea e un octet).
+pub const MAX_CONTENT: usize = 255;
+
+/// Codifică un mesaj complet (antet + conținut, trunchiat la [`MAX_CONTENT`] la o limită
+/// de caracter UTF-8) în `out`; întoarce lungimea.
+pub fn encode(kind: Kind, task: u32, status: u8, content: &str, out: &mut [u8]) -> usize {
+    let mut n = content.len().min(MAX_CONTENT);
+    while !content.is_char_boundary(n) {
+        n -= 1;
+    }
+    let n = n.min(out.len().saturating_sub(Header::SIZE));
+    let h = Header {
+        kind,
+        task,
+        status,
+        len: n as u8,
+    };
+    out[..Header::SIZE].copy_from_slice(&h.encode());
+    out[Header::SIZE..Header::SIZE + n].copy_from_slice(&content.as_bytes()[..n]);
+    Header::SIZE + n
+}
+
+/// Un mesaj decodificat: antetul și conținutul (text UTF-8).
+pub fn decode(b: &[u8]) -> Result<(Header, &str), ErrorCode> {
+    let h = Header::decode(b)?;
+    let c = &b[Header::SIZE..Header::SIZE + usize::from(h.len)];
+    let text = core::str::from_utf8(c).map_err(|_| ErrorCode::InvalidArgument)?;
+    Ok((h, text))
+}
+
+/// Valoarea cheii `key` dintr-un conținut `cheie=valoare;cheie=valoare` (răspunsul
+/// la `Discover`).
+pub fn field<'a>(content: &'a str, key: &str) -> Option<&'a str> {
+    content
+        .split(';')
+        .filter_map(|kv| kv.split_once('='))
+        .find(|(k, _)| *k == key)
+        .map(|(_, v)| v)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -119,5 +159,25 @@ mod tests {
         for v in 1..=5 {
             assert_eq!(Kind::from_u8(v).map(|k| k as u8), Some(v));
         }
+    }
+
+    #[test]
+    fn mesaj_complet_si_campuri() {
+        let mut out = [0u8; 300];
+        let n = encode(Kind::Result, 9, 0, "actiuni=mandat,memorie;mib=2", &mut out);
+        let (h, c) = decode(&out[..n]).unwrap();
+        assert_eq!((h.kind, h.task, h.status), (Kind::Result, 9, 0));
+        assert_eq!(field(c, "mib"), Some("2"));
+        assert_eq!(field(c, "actiuni"), Some("mandat,memorie"));
+        assert_eq!(field(c, "lipsa"), None);
+        // Conținut prea lung: trunchiat la 255 de octeți, la o limită de caracter.
+        let long = "ă".repeat(200);
+        let n = encode(Kind::Task, 1, 0, &long, &mut out);
+        let (h, c) = decode(&out[..n]).unwrap();
+        assert!(usize::from(h.len) <= MAX_CONTENT && c.chars().all(|x| x == 'ă'));
+        // UTF-8 invalid în conținut: refuzat.
+        let mut bad = out;
+        bad[Header::SIZE] = 0xFF;
+        assert!(decode(&bad[..n]).is_err());
     }
 }

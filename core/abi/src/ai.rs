@@ -47,7 +47,11 @@ pub const ACTIONS: [(&str, &str); 9] = [
         "dns",
         "rezolvă un nume în rețeaua laboratorului (cere domeniul „rețea”)",
     ),
-    ("subagent", "pornește un sub-agent (cere delegare)"),
+    (
+        "delega",
+        "trimite o sub-sarcină unui sub-agent DACP cu sub-mandat mai restrâns; argument: \
+         „memorie <KiB>”, „mandat” sau „stare” (cere delegare)",
+    ),
     (
         "opreste_subagent",
         "oprește sub-agentul (ireversibil: în regim standard cere aprobare)",

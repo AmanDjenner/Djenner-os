@@ -34,7 +34,9 @@ raport: acțiunile executate efectiv (din memorie) separat de textul modelului
 ```
 
 Vocabularul închis (`djenner_abi::ai::ACTIONS`): `stare_sistem`, `jurnal`, `memorie`, `ping`,
-`dns`, `subagent`, `opreste_subagent`, `mandat`, `gata`. Orice altceva este înregistrat ca
+`dns`, `delega`, `opreste_subagent`, `mandat`, `gata`. `delega` trimite o sub-sarcină, prin
+DACP, unui sub-agent `agent_lucrator` pornit sub un sub-mandat mai restrâns (vezi
+AGENT_COMMUNICATION.md). Orice altceva este înregistrat ca
 „propusă” și **nu** se execută. Schema JSON e transmisă serverului (`response_format`), deci
 modelul nu poate genera un pas în afara ei.
 
@@ -100,4 +102,5 @@ Performanță măsurată (CPU, 4 fire): 0,5–7 s pe răspuns scurt; o sarcină 
   alternative), dar calitatea planificării ține de model.
 * Fără streaming, fără persistența memoriei, un singur model servit.
 * Acțiunile sunt cele din vocabular; nu există încă acțiuni pe fișiere (nu există sistem de fișiere).
-* DACP între agenți: doar formatul (vezi AGENT_COMMUNICATION.md).
+* Sub-agentul DACP (`agent_lucrator`) nu este AI: execută un vocabular mic (`mandat`,
+  `memorie`, `stare`).

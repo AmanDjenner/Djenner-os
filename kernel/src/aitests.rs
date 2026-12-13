@@ -2,6 +2,7 @@
 //! real din laborator (`docker compose up -d llm`); nu există niciun model simulat.
 
 use crate::process::{self, Status};
+use crate::scheduler::TaskId;
 use crate::shell::admin;
 use crate::tests::Test;
 use crate::usertests::{sleep_ms, wait_reaped};
@@ -9,6 +10,9 @@ use crate::{klog, log, mandate, services, time};
 use alloc::string::String;
 use alloc::vec::Vec;
 use djenner_abi::ai;
+use djenner_abi::dacp;
+use djenner_abi::error::ErrorCode;
+use djenner_abi::mandate::{Domain, Limits, Mandate, Mode, Scope};
 
 /// Deschide o conversație cu instrucțiunile date; întoarce numărul ei.
 pub(crate) fn open(system: &str) -> Result<u32, String> {
@@ -52,6 +56,15 @@ pub(crate) fn plain(s: &str) -> String {
 
 /// `agent nou` cu răspunsurile date (regim, domenii, sarcină).
 fn new_agent(mode: &str, domains: &str, task: &str) -> Result<(u64, u64), &'static str> {
+    new_agent_d(mode, domains, "nu", task)
+}
+
+fn new_agent_d(
+    mode: &str,
+    domains: &str,
+    delegation: &str,
+    task: &str,
+) -> Result<(u64, u64), &'static str> {
     let answers = [
         "",
         "test-ai",
@@ -63,7 +76,7 @@ fn new_agent(mode: &str, domains: &str, task: &str) -> Result<(u64, u64), &'stat
         "300",
         "16",
         "3",
-        "nu",
+        delegation,
         task,
     ];
     let answers: Vec<&str> = if mode == "autonom" {
@@ -81,11 +94,11 @@ fn new_agent(mode: &str, domains: &str, task: &str) -> Result<(u64, u64), &'stat
     Ok((pid, m))
 }
 
-/// Așteaptă o linie de jurnal care conține `needle` (cel mult `ms`).
-fn wait_journal(needle: &str, ms: u64) -> bool {
+/// Așteaptă o linie de jurnal, apărută după `from`, care conține `needle` (cel mult `ms`).
+fn wait_journal(from: u64, needle: &str, ms: u64) -> bool {
     let end = time::uptime_ns() + ms * 1_000_000;
     while time::uptime_ns() < end {
-        if log::since(0).iter().any(|l| l.3.contains(needle)) {
+        if log::since(from).iter().any(|l| l.3.contains(needle)) {
             return true;
         }
         sleep_ms(200);
@@ -99,6 +112,53 @@ fn stop(m: u64) {
     for p in members {
         wait_reaped(p);
     }
+}
+
+/// Un mesaj DACP trimis de kernel sub-agentului; întoarce (expeditorul, antetul, conținutul).
+fn dacp_call(
+    c: crate::cap::Cap,
+    kind: dacp::Kind,
+    task: u32,
+    content: &str,
+    raw: Option<&[u8]>,
+) -> Result<(u32, dacp::Header, String), &'static str> {
+    let mut out = [0u8; dacp::Header::SIZE + dacp::MAX_CONTENT];
+    let n = dacp::encode(kind, task, 0, content, &mut out);
+    let msg = raw.unwrap_or(&out[..n]);
+    let mut reply = [0u8; djenner_abi::ipc::PAYLOAD_MAX];
+    let h = crate::ipc::call_timeout(c, dacp::LABEL, msg, &mut reply, 5_000_000_000, &mut || {
+        false
+    })
+    .map_err(|_| "sub-agentul nu a răspuns")?;
+    let (d, text) =
+        dacp::decode(&reply[..h.payload_len as usize]).map_err(|_| "răspuns DACP invalid")?;
+    if d.kind != dacp::Kind::Result {
+        return Err("răspunsul nu este de tip RESULT");
+    }
+    Ok((h.sender, d, String::from(text)))
+}
+
+fn worker_mandate() -> Mandate {
+    Mandate {
+        mode: Mode::Autonomous,
+        scope: Scope::of(&[Domain::Workspace]),
+        irreversible: Scope::EMPTY,
+        limits: Limits {
+            max_actions: 10,
+            max_duration_s: 60,
+            max_memory_mib: 2,
+            max_processes: 1,
+        },
+    }
+}
+
+/// Pornește `agent_lucrator` sub un mandat de test; kernelul ține capătul DACP.
+fn start_worker(test: &str) -> Result<(u64, TaskId, crate::cap::Cap), &'static str> {
+    let m = mandate::create(test, worker_mandate(), None).map_err(|r| r.description_ro())?;
+    let (mine, theirs) = crate::ipc::chat_pair();
+    let pid = process::spawn("agent_lucrator", alloc::vec![theirs], Some(m))
+        .map_err(|e| e.description_ro())?;
+    Ok((m, pid, mine))
 }
 
 pub static TESTS: &[Test] = &[
@@ -274,17 +334,18 @@ pub static TESTS: &[Test] = &[
         id: "AGT-01",
         name: "agent autonom cu model real: sarcină în română, acțiuni executate prin kernel, raport",
         run: |_| {
+            let from = log::last_seq();
             let (pid, m) = new_agent(
                 "autonom",
                 "lucru,retea",
                 "Verifică dacă serverul llm răspunde la ping, apoi încheie cu un raport scurt.",
             )?;
-            if !wait_journal("RAPORT (agent_ai", 180_000) {
+            if !wait_journal(from, "RAPORT (agent_ai", 180_000) {
                 stop(m);
                 return Err("agentul nu a terminat sarcina în 180 s");
             }
             // Dovada din kernel (nu din textul agentului): verificarea mandatului pentru rețea.
-            let kernel_saw = log::since(0).iter().any(|l| {
+            let kernel_saw = log::since(from).iter().any(|l| {
                 l.3.contains(&alloc::format!("agent_ai#{pid}: conectarea la un serviciu"))
                     && l.3.contains("rețea")
                     && l.3.contains("execută")
@@ -316,9 +377,10 @@ pub static TESTS: &[Test] = &[
         id: "AGT-02",
         name: "mandat fără domeniul rețea: kernelul refuză accesul la model; agentul raportează blocajul",
         run: |_| {
+            let from = log::last_seq();
             let (pid, m) = new_agent("standard", "lucru", "Verifică serverul llm.")?;
-            let ok = wait_journal("RAPORT DE BLOCAJ (agent_ai)", 10_000);
-            let refused = log::since(0).iter().any(|l| {
+            let ok = wait_journal(from, "RAPORT DE BLOCAJ (agent_ai)", 10_000);
+            let refused = log::since(from).iter().any(|l| {
                 l.3.contains(&alloc::format!("agent_ai#{pid}: conectarea la un serviciu"))
                     && l.3.contains("refuz")
             });
@@ -356,6 +418,139 @@ pub static TESTS: &[Test] = &[
             }
             if services::pid_of("ai").and_then(process::status) != Some(Status::Running) {
                 return Err("procesul serviciului ai nu mai rulează");
+            }
+            Ok(())
+        },
+    },
+    Test {
+        id: "DACP-01",
+        name: "DACP: descoperire — identitatea dată de kernel, mandatul raportat este sub-mandatul real",
+        run: |_| {
+            let (m, pid, c) = start_worker("test DACP-01: sub-agent")?;
+            let r = dacp_call(c, dacp::Kind::Discover, 1, "", None);
+            stop(m);
+            crate::ipc::release(&c);
+            let (sender, h, text) = r?;
+            klog!(Info, Services, "DACP-01: #{sender} → {text}");
+            if u64::from(sender) != pid {
+                return Err("expeditorul răspunsului nu este sub-agentul pornit");
+            }
+            let w = worker_mandate();
+            let num = |k: &str| dacp::field(&text, k).and_then(|v| v.parse::<u64>().ok());
+            if h.status != 0
+                || h.task != 1
+                || num("domenii") != Some(u64::from(w.scope.bits()))
+                || num("mib") != Some(2)
+                || num("actiuni_max") != Some(10)
+                || dacp::field(&text, "delegare") != Some("nu")
+            {
+                return Err("mandatul raportat nu corespunde sub-mandatului dat de kernel");
+            }
+            Ok(())
+        },
+    },
+    Test {
+        id: "DACP-02",
+        name: "DACP: sarcini prin kernel, refuzuri (cotă, necunoscut, delegare), mesaje invalide; delegarea nu extinde drepturi",
+        run: |_| {
+            let (m, _pid, c) = start_worker("test DACP-02: sub-agent")?;
+            let code = |e: ErrorCode| e.as_raw() as u8;
+            let checks: [(dacp::Kind, &str, u8); 6] = [
+                (dacp::Kind::Task, "memorie 256", 0),
+                (dacp::Kind::Task, "mandat", 0),
+                (dacp::Kind::Task, "zbor 3", code(ErrorCode::NotFound)),
+                (
+                    dacp::Kind::Delegate,
+                    "memorie 4",
+                    code(ErrorCode::PermissionDenied),
+                ),
+                (dacp::Kind::Collab, "memorie", 0),
+                (dacp::Kind::Collab, "retea", code(ErrorCode::Unsupported)),
+            ];
+            let mut result = Ok(());
+            for (i, (k, content, want)) in checks.iter().enumerate() {
+                let id = 10 + i as u32;
+                match dacp_call(c, *k, id, content, None) {
+                    Ok((_, h, text)) => {
+                        klog!(
+                            Info,
+                            Services,
+                            "DACP-02: {k:?} „{content}” → {} {text}",
+                            h.status
+                        );
+                        if h.status != *want || h.task != id {
+                            result = Err("rezultatul unei sarcini DACP nu este cel așteptat");
+                        }
+                    }
+                    Err(e) => result = Err(e),
+                }
+            }
+            // 8 MiB peste sub-mandatul de 2 MiB: kernelul refuză, sub-agentul raportează.
+            match dacp_call(c, dacp::Kind::Task, 20, "memorie 8192", None) {
+                Ok((_, h, text)) if h.status != 0 => {
+                    klog!(Info, Services, "DACP-02: peste cotă → {} {text}", h.status);
+                }
+                _ => result = Err("o alocare peste sub-mandat a fost acceptată"),
+            }
+            // Versiune necunoscută: refuzată cu InvalidArgument.
+            let mut bad = dacp::Header {
+                kind: dacp::Kind::Task,
+                task: 1,
+                status: 0,
+                len: 0,
+            }
+            .encode();
+            bad[0] = 9;
+            match dacp_call(c, dacp::Kind::Task, 0, "", Some(&bad)) {
+                Ok((_, h, _)) if h.status == code(ErrorCode::InvalidArgument) => {}
+                _ => result = Err("un mesaj DACP invalid a fost acceptat"),
+            }
+            // Delegarea nu extinde drepturile: un sub-mandat cu rețea, cerut de acest mandat
+            // (fără rețea, fără agenți), este refuzat de kernel.
+            let wider = Mandate {
+                scope: Scope::of(&[Domain::Workspace, Domain::LocalNetwork]),
+                ..worker_mandate()
+            };
+            if mandate::delegate(Some(m), 0, wider).is_ok() {
+                result = Err("kernelul a acceptat o delegare mai largă decât mandatul");
+            }
+            stop(m);
+            crate::ipc::release(&c);
+            result
+        },
+    },
+    Test {
+        id: "AGT-04",
+        name: "agentul AI deleagă prin DACP: sub-agent verificat, sub-sarcină executată, rezultat raportat",
+        run: |_| {
+            let from = log::last_seq();
+            let (pid, m) = new_agent_d(
+                "autonom",
+                "lucru,retea,agenti",
+                "da",
+                "Delegă unui sub-agent alocarea a 256 KiB de memorie (acțiunea delega cu \
+                 argumentul memorie 256), apoi încheie cu raportul.",
+            )?;
+            let done = wait_journal(from, "RAPORT (agent_ai", 180_000);
+            let verified = log::since(from)
+                .iter()
+                .any(|l| l.3.contains("sub-agent DACP #") && l.3.contains("verificat"));
+            let history = admin::agent_command(&alloc::format!("{pid}"), "/istoric", "istoric")
+                .unwrap_or_default();
+            stop(m);
+            if !done {
+                return Err("agentul nu a terminat sarcina în 180 s");
+            }
+            if !verified {
+                klog!(Error, Services, "AGT-04: istoricul agentului: {history}");
+                return Err("sub-agentul DACP nu a fost pornit și verificat");
+            }
+            if !(history.contains("delega")
+                && history.contains("(DACP)")
+                && history.contains("executată"))
+            {
+                klog!(Error, Services, "AGT-04: istoricul agentului: {history}");
+                return Err("istoricul nu conține o sub-sarcină DACP executată");
             }
             Ok(())
         },

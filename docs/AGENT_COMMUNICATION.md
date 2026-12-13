@@ -17,20 +17,44 @@ sau închide conversația altuia (testul AI-04). Conectarea la `ai` cere domeniu
 mandat (testul AGT-02).
 
 ## 3. Agent ↔ agent: DACP
-Specificația generală: [ai/protocol/DACP.md](../ai/protocol/DACP.md).
+Specificația generală: [ai/protocol/DACP.md](../ai/protocol/DACP.md). Implementarea v1:
+`djenner_abi::dacp` (format), `agent_lucrator` (sub-agent), acțiunea `delega` din `agent_ai`.
 
-În v0.3 este implementat **formatul binar** al antetului DACP v1 (`djenner_abi::dacp`):
-`Header { version, kind, flags, task_id }` de 8 octeți, eticheta IPC `SERVICE_BASE + 0x40`,
-tipurile `Discover`, `Task`, `Result`, `Collab`, `Delegate`, cu decodare validată (versiune,
-tip, lungime) — testat în ABI.
+### Formatul
+Un mesaj DACP este un apel IPC cu eticheta `SERVICE_BASE + 0x40`; conținutul începe cu
+antetul de 8 octeți `versiune(1) tip stare lungime sarcină:u32`, urmat de cel mult 255 de
+octeți UTF-8. Tipuri: `Discover`, `Task`, `Result`, `Collab`, `Delegate`. `stare` = 0
+(reușită) sau codul `ErrorCode` al kernelului. Decodarea validează versiunea, tipul,
+lungimea și UTF-8.
 
-Garanțiile de securitate sunt date de kernel, nu de protocol:
-* identitatea expeditorului = PID-ul pus de kernel în fiecare mesaj (nu poate fi falsificat);
-* mandatul se verifică de kernel la fiecare acțiune (`MandateQuery` îl arată);
-* **delegarea nu extinde niciodată drepturile părintelui**: un sub-agent pornit prin fabrica
-  de procese moștenește mandatul părintelui și nu primește fabrica decât dacă mandatul permite
-  delegarea (testele MND, PRC-03).
+### Fluxul delegării
+```
+agent_ai (mandat: lucru, rețea, agenți; delegare: da)
+  1. channel_create → (capătul meu, capătul lui)
+  2. ProcessCreate("agent_lucrator", [capătul lui], sub-mandat)
+       sub-mandat = doar „lucru”, 20 acțiuni, ≤120 s, 2 MiB, 1 proces, fără ireversibil
+       kernelul: can_delegate(părinte, sub-mandat) — altfel refuz (PermissionDenied)
+  3. DISCOVER  → RESULT „rol=lucrator;actiuni=…;domenii=1;actiuni_max=20;s=120;mib=2;…;delegare=nu”
+       identitate: PID-ul expeditorului e pus de kernel → fixat pentru restul sesiunii
+       mandat: valorile raportate (din MandateQuery, deci de la kernel) = sub-mandatul cerut
+       altfel: sub-agentul e oprit, delegarea e raportată ca eșuată
+  4. TASK „memorie 256” → sub-agentul execută prin syscall-uri; kernelul verifică sub-mandatul
+  5. RESULT (stare, text) → episod în memoria lui agent_ai → contextul modelului → raport
+```
 
-**Neimplementat în v0.3**: schimbul DACP efectiv între doi agenți `agent_ai` (descoperire,
-sarcini delegate, rezultate). `agent_ai` poate porni / opri sub-agentul `agent_ajutor`
-(acțiunile `subagent` / `opreste_subagent`), dar nu îi trimite încă sarcini DACP.
+### Garanții
+* **Delegarea nu extinde drepturile**: sub-mandatul e verificat de kernel față de mandatul
+  părintelui (domenii, ireversibil, limite rămase, regim); sub-agentul nu primește fabrica
+  de procese, deci nu poate delega mai departe (`Delegate` → refuzat).
+* Identitatea: expeditorul fiecărui mesaj e pus de kernel; sub-agentul acceptă doar primul
+  expeditor (părintele), răspunsurile străine sunt refuzate de ambele părți.
+* Oprirea de urgență a mandatului părinte oprește și sub-agenții (sub-mandatele sunt legate).
+* Cotele sunt impuse de kernel: o sarcină peste sub-mandat (ex. 8 MiB din 2) e refuzată.
+
+Teste: DACP-01 (descoperire, identitate, mandat), DACP-02 (sarcini, refuzuri, mesaje
+invalide, delegare mai largă refuzată de kernel), AGT-04 (modelul alege `delega`, sub-agent
+verificat, sub-sarcină executată, raport).
+
+### Neimplementat (v0.3)
+* Colaborare între doi agenți AI egali (doar părinte → sub-agent).
+* Streaming-ul răspunsurilor modelului (răspunsul vine întreg).
