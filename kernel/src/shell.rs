@@ -129,12 +129,29 @@ const COMMANDS: &[(&str, &str)] = &[
     ),
     ("elibereaza <PID>", "scoate un agent din carantină"),
     (
+        "izoleaza <PID> [minute]",
+        "izolează un agent de rețea și de AI (kernelul blochează cererile; reversibil, 10 min)",
+    ),
+    (
+        "elibereaza retea <PID>",
+        "scoate un agent din izolarea de rețea",
+    ),
+    (
+        "limiteaza <PID> cpu|memorie|procese|conexiuni|ai <n> … | sterge",
+        "limitele unui agent: procesor %, MiB, copii, conexiuni/min, cereri AI/min",
+    ),
+    ("restrictii", "izolările de rețea și limitele active"),
+    (
         "aparare",
         "monitorizarea deterministă (CDE): stare, supraveghere, politică",
     ),
     (
         "aparare auto da|nu",
         "carantină automată la risc ridicat (implicit: nu, doar recomandări)",
+    ),
+    (
+        "aparare prag <nume> <valoare> | prag implicit",
+        "pragurile detecției comportamentale (fereastra, factor, minime, ferestre, învățare)",
     ),
     (
         "aparare opreste|porneste",
@@ -466,7 +483,13 @@ pub fn execute(line: &str) -> bool {
         "sigiliu" => report(admin::sec_seal()),
         "carantina" => report(admin::quarantine(arg)),
         "registru" => report(admin::registry()),
+        "elibereaza" if arg.starts_with("retea") => {
+            report(admin::release_net(arg.trim_start_matches("retea")))
+        }
         "elibereaza" => report(admin::release(arg)),
+        "izoleaza" => report(admin::isolate(arg)),
+        "limiteaza" => report(admin::limit(arg)),
+        "restrictii" => report(admin::restrictions()),
         "aparare" => report(admin::defense(arg)),
         "incidente" => report(admin::incidents()),
         "incident" => report(admin::incident(arg)),

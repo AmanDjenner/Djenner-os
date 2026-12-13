@@ -41,7 +41,8 @@ use djenner_rt::abi::secev::{
 use djenner_rt::abi::store;
 use djenner_sec::incident::{Book, Change, Recommendation, State};
 use djenner_sec::ledger::{self, Action as LedgerAction, Entry, Ledger, Problem};
-use djenner_sec::rules::Rules;
+use djenner_sec::profile::{Profiles, Thresholds};
+use djenner_sec::rules::{Detection, Detector, Rules};
 
 djenner_rt::entry!(main);
 djenner_rt::global_heap!();
@@ -65,6 +66,8 @@ struct Extra {
     quarantined: BTreeSet<u32>,
     /// Procesele pentru care s-a încercat carantina (o singură încercare pe proces).
     tried: BTreeSet<u32>,
+    /// Procesele pentru care s-a încercat izolarea de rețea (D17).
+    isolated: BTreeSet<u32>,
     /// Acțiunile și refuzurile, în ordine.
     actions: Vec<String>,
     /// Cheia în registrul persistent: seq-ul primei dovezi.
@@ -164,6 +167,14 @@ fn store_put(name: &str, data: &[u8], append: bool) -> Result<(), String> {
     Ok(())
 }
 
+fn thresholds_ro(t: &Thresholds) -> String {
+    format!(
+        "fereastra {} ms, factor {}%, minime pe fereastră: operații {}, conexiuni {}, cereri AI \
+         {}, destinații noi {}; {} ferestre la rând; învățare {} ferestre",
+        t.window_ms, t.factor_pct, t.min_ops, t.min_conn, t.min_ai, t.min_dest, t.sustain, t.learn
+    )
+}
+
 fn key_ro(boot: u64, key: u64) -> String {
     format!("P{boot}-{key}")
 }
@@ -178,6 +189,7 @@ fn closed_ro(a: LedgerAction) -> &'static str {
 
 struct Defense {
     rules: Rules,
+    profiles: Profiles,
     book: Book,
     extra: BTreeMap<u32, Extra>,
     /// Ultima înregistrare analizată.
@@ -244,6 +256,7 @@ impl Defense {
     fn new() -> Self {
         Self {
             rules: Rules::new(),
+            profiles: Profiles::new(),
             book: Book::new(),
             extra: BTreeMap::new(),
             last: 0,
@@ -502,9 +515,15 @@ impl Defense {
                 );
             }
         }
-        let Some(d) = self.rules.observe(r) else {
-            return;
-        };
+        // Regulile cu prag fix și profilurile de comportament (P3), ambele deterministe.
+        let mut dets: Vec<Detection> = self.rules.observe(r).into_iter().collect();
+        dets.extend(self.profiles.observe(r));
+        for d in dets {
+            self.on_detection(d, r);
+        }
+    }
+
+    fn on_detection(&mut self, d: Detection, r: &SecRecord) {
         let (detector, pid, fact) = (d.detector, d.pid, d.text.clone());
         let change = self.book.add(d, r.time_ns);
         let (Change::Opened(id) | Change::Escalated(id) | Change::Updated(id)) = change;
@@ -620,6 +639,37 @@ impl Defense {
                 }
             }
         }
+        // Conexiuni neobișnuite (D17), cu răspunsul automat activ: izolarea de rețea
+        // (reversibilă, cu termen; o aplică și o verifică kernelul).
+        if detector == Detector::Network
+            && self.book.policy.auto_quarantine
+            && pid != 0
+            && ex.isolated.insert(pid)
+        {
+            match djenner_rt::contain(CONTAIN, pid, Action::IsolateNetwork as u64, u64::from(id)) {
+                Ok(()) => {
+                    ex.actions.push(format!(
+                        "izolare de rețea aplicată automat procesului {pid} (după seq {})",
+                        r.seq
+                    ));
+                    self.actions_ok += 1;
+                    djenner_rt::log_with(
+                        LogLevel::Warn,
+                        &format!(
+                            "aparare: procesul {pid} izolat de rețea (incidentul {id}); \
+                             eliberare: „elibereaza retea {pid}”"
+                        ),
+                    );
+                }
+                Err(e) => {
+                    ex.actions.push(format!(
+                        "izolarea de rețea a procesului {pid} refuzată de kernel: {}",
+                        e.description_ro()
+                    ));
+                    self.actions_refused += 1;
+                }
+            }
+        }
         if inc.recommendation == Recommendation::QuarantineAndAskStop
             && !matches!(change, Change::Updated(_))
         {
@@ -653,11 +703,31 @@ impl Defense {
             self.actions_ok,
             self.actions_refused
         );
+        let learned: Vec<String> = self
+            .profiles
+            .learned()
+            .iter()
+            .map(|(k, n)| format!("{k} ({n})"))
+            .collect();
+        let _ = writeln!(
+            s,
+            "detecție comportamentală (D16, D17): {}; ferestre evaluate {}, cu abatere {}; \
+             profiluri: {}",
+            thresholds_ro(&self.profiles.thresholds),
+            self.profiles.evaluated,
+            self.profiles.deviations,
+            if learned.is_empty() {
+                String::from("niciunul încă")
+            } else {
+                learned.join(", ")
+            }
+        );
         let _ = writeln!(
             s,
             "răspuns automat: {}",
             if self.book.policy.auto_quarantine {
-                "activ — doar carantina (reversibilă); oprirea rămâne la administrator"
+                "activ — doar carantina și izolarea de rețea (reversibile); oprirea rămâne la \
+                 administrator"
             } else {
                 "dezactivat (doar recomandări)"
             }
@@ -1022,10 +1092,17 @@ impl Defense {
                 }
                 self.incident(id).map(String::into_bytes)
             }
-            proto::POLICY | proto::CLOSE | proto::FAULT if sender != 0 => {
+            proto::POLICY | proto::CLOSE | proto::FAULT | proto::THRESHOLDS if sender != 0 => {
                 Err(self.refuse(sender, "doar administratorul (consola) schimbă politica"))
             }
             proto::FAULT => self.fault(p).map(String::into_bytes),
+            proto::THRESHOLDS => {
+                let t = Thresholds::decode(p).ok_or("praguri invalide")?;
+                self.profiles.thresholds = t;
+                let s = format!("aparare: praguri noi — {}", thresholds_ro(&t));
+                djenner_rt::log(&s);
+                Ok(s.into_bytes())
+            }
             proto::POLICY => {
                 let on = p.first().copied().unwrap_or(0) != 0;
                 self.book.policy.auto_quarantine = on;

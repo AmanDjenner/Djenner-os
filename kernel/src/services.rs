@@ -157,6 +157,15 @@ pub fn connect(name: &str) -> Result<Handle, ErrorCode> {
     ipc::derive_between(0, client, Rights::SEND, scheduler::current_id())
 }
 
+/// Serviciul al cărui capăt client e obiectul de canal `object` (capetele derivate de
+/// `ServiceConnect` împart obiectul cu cel din registru): numele și domeniul.
+pub fn by_object(object: u64) -> Option<(&'static str, Domain)> {
+    let reg = REGISTRY.lock();
+    reg.iter()
+        .find(|e| crate::cap::get_in(0, e.client).is_ok_and(|c| c.object == object))
+        .map(|e| (e.name, e.domain))
+}
+
 /// Cerere-răspuns către un serviciu, din firul kernelului (consola, testele).
 pub fn call(name: &str, lbl: u32, payload: &[u8]) -> Result<(MessageHeader, String), ErrorCode> {
     let client = REGISTRY

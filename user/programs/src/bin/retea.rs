@@ -954,6 +954,26 @@ impl Net {
         }
     }
 
+    /// `net::DROP_OWNER` de la kernel: procesul a fost izolat de rețea; conexiunile lui se închid.
+    fn drop_owner(&mut self, owner: u32) {
+        let ids: Vec<u32> = self
+            .socks
+            .iter()
+            .filter(|(_, s)| s.owner == owner)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in &ids {
+            if let Some(s) = self.socks.remove(id) {
+                self.sockets.get_mut::<tcp::Socket>(s.handle).close();
+                self.closing.push(s.handle);
+            }
+        }
+        djenner_rt::log(&alloc::format!(
+            "retea: procesul {owner} izolat de rețea de kernel — {} conexiuni închise",
+            ids.len()
+        ));
+    }
+
     /// `net::GUARD` de la kernel: gateway-ul și punctele de inferență păzite.
     fn set_guard(&mut self, p: &[u8]) {
         if p.len() < 5 {
@@ -1231,6 +1251,13 @@ fn main() -> i64 {
         if m.header.sender == 0 && m.header.label == net::GUARD {
             let p = m.payload(b).to_vec();
             net.set_guard(&p);
+            continue;
+        }
+        if m.header.sender == 0 && m.header.label == net::DROP_OWNER {
+            let p = m.payload(b);
+            if p.len() >= 4 {
+                net.drop_owner(u32_at(p, 0));
+            }
             continue;
         }
         let call = m.header.flags.contains(MessageFlags::CALL) && n > 0;

@@ -93,7 +93,8 @@ fn refuse(by: TaskId, target: u64, action: u64, why: &str, code: ErrorCode) -> E
 }
 
 /// Ținta trebuie să fie un proces sub mandat care rulează (nu kernelul, nu un serviciu).
-fn check_target(by: TaskId, target: u64, action: u64) -> Result<u64, ErrorCode> {
+/// Comună carantinei și restricțiilor din `guard` (izolarea de rețea, limitele).
+pub(crate) fn check_target(by: TaskId, target: u64, action: u64) -> Result<u64, ErrorCode> {
     if target == by {
         return Err(refuse(
             by,
@@ -327,6 +328,9 @@ pub fn apply(
     incident: u64,
 ) -> Result<u64, ErrorCode> {
     if !contain {
+        if Action::from_raw(action) == Some(Action::IsolateNetwork) {
+            return crate::guard::release_network(by, target).map(|()| 0);
+        }
         return release(by, target).map(|()| 0);
     }
     match Action::from_raw(action) {
@@ -343,11 +347,14 @@ pub fn apply(
             Ok(0)
         }
         Some(Action::Quarantine) => quarantine(by, target, incident).map(|()| 0),
+        Some(Action::IsolateNetwork) => {
+            crate::guard::isolate(by, target, incident, DEFAULT_NS).map(|()| 0)
+        }
         None => Err(refuse(
             by,
             target,
             action,
-            "acțiune neimplementată (doar observare și carantină)",
+            "acțiune neimplementată (doar observare, carantină și izolare de rețea)",
             ErrorCode::Unsupported,
         )),
     }

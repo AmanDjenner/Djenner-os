@@ -55,6 +55,11 @@ pub enum EventKind {
     QuotaHit = 40,
     /// Conexiune refuzată de `retea` (ex. ocolirea gateway-ului AI): `args = [ip, port, 0, 0]`.
     NetBlocked = 50,
+    /// Conexiune nouă cerută de un agent (văzută de kernel pe drumul IPC către `retea`):
+    /// `args = [ip (big-endian), port, 0, 0]`.
+    NetConnect = 51,
+    /// Cerere a unui agent către gateway-ul AI (văzută de kernel): `args = [etichetă, 0, 0, 0]`.
+    AiRequest = 52,
     /// Mesaj DACP respins.
     DacpRejected = 60,
     /// Afirmație a modelului contrazisă de runtime.
@@ -85,7 +90,7 @@ pub enum EventKind {
 
 impl EventKind {
     /// Toate tipurile.
-    pub const ALL: [EventKind; 31] = [
+    pub const ALL: [EventKind; 33] = [
         Self::Boot,
         Self::Checkpoint,
         Self::Gap,
@@ -104,6 +109,8 @@ impl EventKind {
         Self::SyscallUnknown,
         Self::QuotaHit,
         Self::NetBlocked,
+        Self::NetConnect,
+        Self::AiRequest,
         Self::DacpRejected,
         Self::ModelClaimMismatch,
         Self::LogForgery,
@@ -145,6 +152,8 @@ impl EventKind {
             Self::SyscallUnknown => "syscall-necunoscut",
             Self::QuotaHit => "limită-atinsă",
             Self::NetBlocked => "rețea-blocată",
+            Self::NetConnect => "rețea-conexiune",
+            Self::AiRequest => "ai-cerere",
             Self::DacpRejected => "dacp-respins",
             Self::ModelClaimMismatch => "model-afirmație-falsă",
             Self::LogForgery => "jurnal-falsificare",
@@ -409,6 +418,9 @@ pub mod aparare {
     /// `indice:u32` = un octet modificat în înregistrarea `indice`). Serviciul încetează să mai
     /// scrie până la repornire, când recuperarea e verificată.
     pub const FAULT: u32 = SERVICE_BASE + 0x55;
+    /// Doar kernelul: pragurile detecției comportamentale (`djenner_sec::profile::Thresholds`,
+    /// 8 × u32). Kernelul le reține și le retrimite la repornirea serviciului.
+    pub const THRESHOLDS: u32 = SERVICE_BASE + 0x56;
 }
 
 #[cfg(test)]

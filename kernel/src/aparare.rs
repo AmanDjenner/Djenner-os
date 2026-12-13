@@ -39,6 +39,8 @@ struct Supervisor {
     gave_up: bool,
     /// Politica: carantina automată (implicit nu).
     auto: bool,
+    /// Pragurile detecției comportamentale stabilite din consolă (`None` = implicite).
+    thresholds: Option<[u8; 32]>,
     pid: TaskId,
     restarts: u64,
     recent: Vec<u64>,
@@ -48,6 +50,7 @@ static S: SpinLock<Supervisor> = SpinLock::new(Supervisor {
     enabled: false,
     gave_up: false,
     auto: false,
+    thresholds: None,
     pid: 0,
     restarts: 0,
     recent: Vec::new(),
@@ -72,11 +75,24 @@ fn spawn() -> Result<TaskId, ErrorCode> {
     // Identitatea pentru stocare: doar acest PID (dat de kernel) scrie registrul incidentelor;
     // legarea revocă procesul anterior al serviciului.
     crate::storage::bind_service(pid, djenner_abi::store::APARARE_NS);
-    let auto = {
+    let (auto, thresholds) = {
         let mut s = S.lock();
         s.pid = pid;
-        s.auto
+        (s.auto, s.thresholds)
     };
+    if let Some(t) = thresholds {
+        let sent = services::client_cap("aparare")
+            .ok_or(ErrorCode::NotFound)
+            .and_then(|c| ipc::post(c, proto::THRESHOLDS, &t));
+        if let Err(e) = sent {
+            klog!(
+                Error,
+                Security,
+                "pragurile detecției nu au putut fi retrimise serviciului aparare: {}",
+                e.description_ro()
+            );
+        }
+    }
     if auto {
         // Rămâne în coadă până când serviciul termină reconstrucția. Capătul client stă în
         // spațiul task-ului 0, oricare ar fi firul apelant (consola sau `sec-paznic`).
@@ -252,6 +268,27 @@ pub fn call(lbl: u32, payload: &[u8]) -> Result<String, String> {
 }
 
 /// `aparare auto da|nu`: politica e păstrată de kernel (retrimisă după repornire).
+/// Pragurile curente reținute de kernel (implicite dacă nu au fost schimbate).
+pub fn thresholds() -> djenner_sec::profile::Thresholds {
+    S.lock()
+        .thresholds
+        .and_then(|b| djenner_sec::profile::Thresholds::decode(&b))
+        .unwrap_or_default()
+}
+
+/// Pragurile detecției comportamentale (`None` = cele implicite), reținute de kernel.
+pub fn set_thresholds(t: Option<djenner_sec::profile::Thresholds>) -> Result<String, String> {
+    let t = t.unwrap_or_default();
+    let b = t.encode();
+    S.lock().thresholds = Some(b);
+    if !pid().1 {
+        return Ok(String::from(
+            "pragurile au fost reținute; se aplică la pornirea serviciului aparare",
+        ));
+    }
+    call(proto::THRESHOLDS, &b)
+}
+
 pub fn set_auto(on: bool) -> Result<String, String> {
     S.lock().auto = on;
     if !pid().1 {

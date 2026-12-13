@@ -72,9 +72,8 @@ pub fn launch_policy(name: &str) -> Option<Launch> {
         "hello" | "iso_a" | "iso_b" | "memtest" | "badsys" | "spin" => Launch::Free,
         n if n.starts_with("attack_") => Launch::Free,
         "agent_demo" | "agent_ajutor" | "agent_standard" | "agent_autonom" | "agent_ostil"
-        | "agent_spin" | "agent_ai" | "agent_lucrator" | "atac_sondare" | "atac_incidente" => {
-            Launch::NeedsMandate
-        }
+        | "agent_spin" | "agent_ai" | "agent_lucrator" | "atac_sondare" | "atac_incidente"
+        | "agent_retea" => Launch::NeedsMandate,
         _ => Launch::Internal,
     })
 }
@@ -323,6 +322,7 @@ pub fn terminate(id: TaskId, status: Status) {
     }
     scheduler::mark_dead(id);
     crate::contain::forget(id);
+    crate::guard::forget(id);
     cap::destroy_space(id);
     let freed = memory::destroy_user_half(pml4);
     mandate::detach(id);
@@ -377,6 +377,22 @@ pub fn terminate(id: TaskId, status: Status) {
             "proces {id} „{name}” {what}; {freed} cadre eliberate"
         );
     }
+}
+
+/// Cota de pagini anonime a procesului (limitele din `guard`).
+pub fn set_quota(id: TaskId, pages: usize) {
+    if let Some(p) = PROCS.lock().get_mut(&id) {
+        p.quota_pages = pages;
+    }
+}
+
+/// Procesele copil în viață ale lui `parent`.
+pub fn live_children(parent: TaskId) -> usize {
+    PROCS
+        .lock()
+        .values()
+        .filter(|p| p.parent == Some(parent) && p.status == Status::Running)
+        .count()
 }
 
 /// Mapează `len` octeți de memorie anonimă (zero) în procesul `id`.

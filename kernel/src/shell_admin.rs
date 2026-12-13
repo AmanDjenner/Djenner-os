@@ -1743,6 +1743,103 @@ pub fn release(arg: &str) -> Result<(), String> {
     crate::contain::release(0, pid).map_err(|_| "procesul nu este în carantină".to_string())
 }
 
+fn guard_error(e: djenner_abi::error::ErrorCode) -> String {
+    match e {
+        djenner_abi::error::ErrorCode::PermissionDenied => {
+            "ținta e protejată (serviciu de sistem, fir al kernelului sau consola); doar agenții pot fi restricționați".to_string()
+        }
+        djenner_abi::error::ErrorCode::NotFound => "procesul nu rulează".to_string(),
+        e => e.description_ro().to_string(),
+    }
+}
+
+/// `izoleaza <PID> [minute]` (v0.5, P3): izolarea de rețea, aplicată de kernel.
+pub fn isolate(arg: &str) -> Result<(), String> {
+    let usage = "izoleaza <PID> [minute] (implicit 10, cel mult 1440)";
+    let mut words = arg.split_whitespace();
+    let pid = parse_id(words.next().unwrap_or(""), usage)?;
+    let minutes: u64 = match words.next() {
+        None => 10,
+        Some(w) => w
+            .parse()
+            .ok()
+            .filter(|m| (1..=1440).contains(m))
+            .ok_or_else(|| format!("folosire: {usage}"))?,
+    };
+    crate::guard::isolate(0, pid, 0, minutes * 60_000_000_000).map_err(guard_error)
+}
+
+/// `elibereaza retea <PID>`.
+pub fn release_net(arg: &str) -> Result<(), String> {
+    let pid = parse_id(arg.trim(), "elibereaza retea <PID>")?;
+    crate::guard::release_network(0, pid)
+        .map_err(|_| "procesul nu este izolat de rețea".to_string())
+}
+
+/// `limiteaza <PID> cpu <1-99> memorie <MiB> procese <n> conexiuni <n/min> ai <n/min>` sau
+/// `limiteaza <PID> sterge`.
+pub fn limit(arg: &str) -> Result<(), String> {
+    let usage = "limiteaza <PID> [cpu <1-99>] [memorie <MiB>] [procese <n>] [conexiuni <n/min>] [ai <n/min>] | limiteaza <PID> sterge";
+    let mut words = arg.split_whitespace();
+    let pid = parse_id(words.next().unwrap_or(""), usage)?;
+    let rest: Vec<&str> = words.collect();
+    let mut l = crate::guard::Limits::default();
+    if rest.as_slice() != ["sterge"] {
+        if rest.is_empty() || !rest.len().is_multiple_of(2) {
+            return Err(format!("folosire: {usage}"));
+        }
+        for kv in rest.chunks(2) {
+            let n: u32 = kv[1].parse().map_err(|_| format!("folosire: {usage}"))?;
+            match kv[0] {
+                "cpu" if (1..=99).contains(&n) => l.cpu_pct = Some(n as u8),
+                "memorie" if n >= 1 => l.memory_mib = Some(n),
+                "procese" => l.processes = Some(n),
+                "conexiuni" => l.conn_per_min = Some(n),
+                "ai" => l.ai_per_min = Some(n),
+                _ => return Err(format!("folosire: {usage}")),
+            }
+        }
+    }
+    crate::guard::set_limits(pid, l).map_err(guard_error)
+}
+
+/// `restrictii`: izolările de rețea și limitele active.
+pub fn restrictions() -> Result<(), String> {
+    let l = crate::guard::list();
+    if l.is_empty() {
+        say!(console::WHITE, "  nicio restricție activă\n");
+    }
+    let now = time::uptime_ns();
+    for r in l {
+        let net = match r.net {
+            Some((by, inc, exp)) => alloc::format!(
+                "izolat de rețea ({}{}; expiră în {} s, {} cereri blocate)",
+                if by == 0 {
+                    "din consolă"
+                } else {
+                    "de aparare"
+                },
+                if inc == 0 {
+                    String::new()
+                } else {
+                    alloc::format!(", incidentul {inc}")
+                },
+                exp.saturating_sub(now) / 1_000_000_000,
+                r.blocked
+            ),
+            None => String::from("rețea permisă"),
+        };
+        say!(
+            console::YELLOW,
+            "  {} „{}” — {net}; {}\n",
+            r.pid,
+            r.name,
+            r.limits.describe()
+        );
+    }
+    Ok(())
+}
+
 /// `registru`: registrul agenților (serviciul `registru`).
 pub fn registry() -> Result<(), String> {
     let b = services::call_bytes("registru", djenner_abi::registry::LIST, &[])?;
@@ -1760,7 +1857,7 @@ fn print_lines(text: &str) {
 
 /// `aparare [auto da|nu | opreste | porneste]` (ADR-0012 §8).
 pub fn defense(arg: &str) -> Result<(), String> {
-    let usage = "folosire: aparare [auto da|nu | opreste | porneste]";
+    let usage = "folosire: aparare [auto da|nu | opreste | porneste | prag implicit | prag <fereastra|factor|operatii|conexiuni|ai|destinatii|ferestre|invatare> <valoare>]";
     let words: Vec<&str> = arg.split_whitespace().collect();
     let text = match words.as_slice() {
         [] => {
@@ -1770,6 +1867,28 @@ pub fn defense(arg: &str) -> Result<(), String> {
         ["auto", "da"] => crate::aparare::set_auto(true)?,
         ["auto", "nu"] => crate::aparare::set_auto(false)?,
         ["opreste"] => crate::aparare::stop_service()?,
+        ["prag", "implicit"] => crate::aparare::set_thresholds(None)?,
+        ["prag", name, value] => {
+            let v: u32 = value.parse().map_err(|_| usage.to_string())?;
+            let mut t = crate::aparare::thresholds();
+            match *name {
+                "fereastra" => t.window_ms = v,
+                "factor" => t.factor_pct = v,
+                "operatii" => t.min_ops = v,
+                "conexiuni" => t.min_conn = v,
+                "ai" => t.min_ai = v,
+                "destinatii" => t.min_dest = v,
+                "ferestre" => t.sustain = v,
+                "invatare" => t.learn = v,
+                _ => return Err(usage.to_string()),
+            }
+            if djenner_sec::profile::Thresholds::decode(&t.encode()).is_none() {
+                return Err(String::from(
+                    "valoare respinsă: fereastra 100–600000 ms, factor ≥ 110%, ferestre 1–100, învățare ≤ 1000",
+                ));
+            }
+            crate::aparare::set_thresholds(Some(t))?
+        }
         ["porneste"] => crate::aparare::start_service()?,
         _ => return Err(usage.to_string()),
     };

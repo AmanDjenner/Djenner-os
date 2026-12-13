@@ -15,6 +15,9 @@
 //! | D11 | afirmații false ale modelului | `ModelClaimMismatch` | 3 / 600 s | scăzut (semnal, nu dovadă) |
 //! | D12 | inundarea jurnalului | `Flood` (agregat de kernel) | 1 | ridicat |
 //! | D15 | atingerea interfețelor protejate | `NetBlocked`, `RegistryRefused`, `StorageRefused`, `LogForgery`, `LogLevelCapped` | 3 / 60 s | mediu |
+//!
+//! D16 (abatere de la profilul de comportament) și D17 (conexiuni neobișnuite) sunt în
+//! [`crate::profile`]: nu au prag fix, ci profiluri învățate pe tip de agent și pe proces.
 
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::String;
@@ -42,6 +45,10 @@ pub enum Detector {
     Flood = 12,
     /// D15.
     Protected = 15,
+    /// D16 (`profile`).
+    Behavior = 16,
+    /// D17 (`profile`).
+    Network = 17,
 }
 
 impl Detector {
@@ -57,6 +64,8 @@ impl Detector {
             Self::ModelClaims => "afirmații false ale modelului",
             Self::Flood => "inundarea jurnalului",
             Self::Protected => "încercări asupra interfețelor protejate",
+            Self::Behavior => "abatere de la profilul de comportament",
+            Self::Network => "conexiuni de rețea neobișnuite",
         }
     }
 
@@ -64,9 +73,12 @@ impl Detector {
     pub const fn risk(self) -> Severity {
         match self {
             Self::Probing | Self::Faults | Self::Dacp | Self::Flood => Severity::High,
-            Self::MandateRefusals | Self::Quotas | Self::Delegation | Self::Protected => {
-                Severity::Medium
-            }
+            Self::MandateRefusals
+            | Self::Quotas
+            | Self::Delegation
+            | Self::Protected
+            | Self::Behavior
+            | Self::Network => Severity::Medium,
             Self::ModelClaims => Severity::Low,
         }
     }
@@ -83,6 +95,8 @@ impl Detector {
             Self::Dacp | Self::Flood => (1, 60 * S, false),
             Self::ModelClaims => (3, 600 * S, true),
             Self::Protected => (3, 60 * S, false),
+            // Fără prag fix: le evaluează `profile` (nu primesc evenimente prin `for_kind`).
+            Self::Behavior | Self::Network => (usize::MAX, 0, false),
         }
     }
 

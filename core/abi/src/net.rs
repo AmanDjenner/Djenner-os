@@ -32,6 +32,9 @@ pub const CONNECTIONS: u32 = SERVICE_BASE + 0x18;
 /// (`port:u16 n:u8 gazdă`) × n. Doar gateway-ul se poate conecta la ele; încercările
 /// celorlalte procese sunt refuzate și raportate.
 pub const GUARD: u32 = SERVICE_BASE + 0x19;
+/// Doar kernelul (izolarea de rețea, v0.5 P3): `pid:u32` — toate conexiunile procesului sunt
+/// închise. Cererile noi ale procesului nu mai ajung la `retea` (le blochează kernelul).
+pub const DROP_OWNER: u32 = SERVICE_BASE + 0x1A;
 
 /// Primul octet al răspunsului `TCP_RECV`: date (posibil zero octeți la expirare).
 pub const TCP_DATA: u8 = 0;

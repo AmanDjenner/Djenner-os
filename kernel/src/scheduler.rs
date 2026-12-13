@@ -63,18 +63,29 @@ struct Task {
     runs: u64,
     /// Termenul de trezire (ns de la pornire) pentru un task adormit; 0 = niciunul.
     wake_at: u64,
+    /// Limita de procesor (procent; 100 = fără limită): tick-urile folosite în perioada
+    /// `cpu_period` (de [`CPU_PERIOD`] tick-uri).
+    cpu_pct: u8,
+    cpu_period: u64,
+    cpu_used: u64,
 }
 
 struct Scheduler {
     tasks: Vec<Task>,
     current: usize,
     next_id: TaskId,
+    /// Tick-urile timerului de la pornire.
+    tick_count: u64,
 }
+
+/// Perioada bugetului de procesor (20 de tick-uri = 200 ms).
+const CPU_PERIOD: u64 = 20;
 
 static SCHED: SpinLock<Scheduler> = SpinLock::new(Scheduler {
     tasks: Vec::new(),
     current: 0,
     next_id: 1,
+    tick_count: 0,
 });
 static NEED_RESCHED: AtomicBool = AtomicBool::new(false);
 static IDLE_ID: AtomicU64 = AtomicU64::new(u64::MAX);
@@ -95,6 +106,9 @@ pub fn init() {
         ticks: 0,
         runs: 0,
         wake_at: 0,
+        cpu_pct: 100,
+        cpu_period: 0,
+        cpu_used: 0,
     });
     // Task-ul inactiv rulează doar când nimeni altcineva nu este pregătit, așa
     // că schedulerul are mereu un loc unde să meargă (ex. după ce procesul
@@ -124,8 +138,17 @@ pub fn on_tick() {
         let now = crate::time::uptime_ns();
         let mut s = SCHED.lock();
         let c = s.current;
+        s.tick_count += 1;
+        let period = s.tick_count / CPU_PERIOD;
         if let Some(t) = s.tasks.get_mut(c) {
             t.ticks += 1;
+            if t.cpu_pct < 100 {
+                if t.cpu_period != period {
+                    t.cpu_period = period;
+                    t.cpu_used = 0;
+                }
+                t.cpu_used += 1;
+            }
         }
         // Trezim task-urile adormite al căror termen a trecut.
         for t in s.tasks.iter_mut() {
@@ -172,6 +195,15 @@ pub fn set_paused(id: TaskId, paused: bool) -> bool {
             true
         }
         None => false,
+    }
+}
+
+/// Limita de procesor a unui task (procent din planificări; 100 = fără limită).
+pub fn set_cpu_pct(id: TaskId, pct: u8) {
+    let mut s = SCHED.lock();
+    if let Some(t) = s.tasks.iter_mut().find(|t| t.id == id) {
+        t.cpu_pct = pct.clamp(1, 100);
+        t.cpu_used = 0;
     }
 }
 
@@ -246,6 +278,9 @@ pub fn spawn_user(
         ticks: 0,
         runs: 0,
         wake_at: 0,
+        cpu_pct: 100,
+        cpu_period: 0,
+        cpu_used: 0,
     });
     Ok(id)
 }
@@ -347,6 +382,9 @@ pub fn spawn(name: &'static str, entry: fn()) -> Result<TaskId, ErrorCode> {
         ticks: 0,
         runs: 0,
         wake_at: 0,
+        cpu_pct: 100,
+        cpu_period: 0,
+        cpu_used: 0,
     });
     drop(s);
     klog!(
@@ -462,10 +500,19 @@ pub fn schedule(frame: u64) -> u64 {
     let len = s.tasks.len();
     let idle = IDLE_ID.load(Ordering::Relaxed);
     let runnable = |t: &Task| t.state == State::Ready && !t.paused;
+    // Limita de procesor (`guard`): un task limitat la p% rulează cel mult p% din tick-urile
+    // fiecărei perioade de `CPU_PERIOD`; după ce și-a consumat bugetul e sărit până la
+    // perioada următoare (ca și cum n-ar fi gata).
+    let period = s.tick_count / CPU_PERIOD;
+    let within_budget = |t: &Task| {
+        t.cpu_pct >= 100
+            || t.cpu_period != period
+            || t.cpu_used < (u64::from(t.cpu_pct) * CPU_PERIOD / 100).max(1)
+    };
     let pick = (1..=len)
         .map(|k| (current + k) % len)
-        .find(|&i| runnable(&s.tasks[i]) && s.tasks[i].id != idle)
-        .or_else(|| (0..len).find(|&i| runnable(&s.tasks[i])));
+        .find(|&i| runnable(&s.tasks[i]) && s.tasks[i].id != idle && within_budget(&s.tasks[i]));
+    let pick = pick.or_else(|| (0..len).find(|&i| runnable(&s.tasks[i]) && s.tasks[i].id == idle));
     let Some(next) = pick else {
         // Nici măcar task-ul inactiv (doar înainte de `init`): revenim.
         s.current = current;

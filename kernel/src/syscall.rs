@@ -407,6 +407,7 @@ fn handle(pid: TaskId, call: Syscall, a: [u64; 6]) -> Result<u64, ErrorCode> {
                 return Err(ErrorCode::InvalidArgument);
             }
             let (caps, ncaps) = read_handles(pml4, a[3], a[4])?;
+            crate::guard::check_send(pid, h, header.label, &msg[HEADER_SIZE..len])?;
             ipc::send_caps(
                 h,
                 header.label,
@@ -454,6 +455,7 @@ fn handle(pid: TaskId, call: Syscall, a: [u64; 6]) -> Result<u64, ErrorCode> {
                 return Err(ErrorCode::InvalidArgument);
             }
             check_writable(pml4, a[3], a[4].min(MESSAGE_MAX as u64))?;
+            crate::guard::check_send(pid, h, header.label, &msg[HEADER_SIZE..len])?;
             let mut buf = [0u8; MESSAGE_MAX];
             let limit = (a[4] as usize).min(MESSAGE_MAX) - HEADER_SIZE;
             let reply = ipc::call(
@@ -474,6 +476,7 @@ fn handle(pid: TaskId, call: Syscall, a: [u64; 6]) -> Result<u64, ErrorCode> {
             if HEADER_SIZE + header.payload_len as usize != len {
                 return Err(ErrorCode::InvalidArgument);
             }
+            crate::guard::check_send(pid, h, header.label, &msg[HEADER_SIZE..len])?;
             ipc::call_start(h, header.label, &msg[HEADER_SIZE..len]).map(|r| u64::from(r.raw()))
         }
         Syscall::ProcessCreate => {
@@ -484,6 +487,7 @@ fn handle(pid: TaskId, call: Syscall, a: [u64; 6]) -> Result<u64, ErrorCode> {
                     Err(ErrorCode::InvalidHandle)
                 }
             })?;
+            crate::guard::may_spawn(pid)?;
             let (name, nlen) = read_user::<32>(pml4, a[1], a[2])?;
             let name =
                 core::str::from_utf8(&name[..nlen]).map_err(|_| ErrorCode::InvalidArgument)?;
