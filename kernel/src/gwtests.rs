@@ -55,6 +55,22 @@ fn start_agent(name: &str, label: &str) -> Result<(u64, u64), &'static str> {
 }
 
 fn request(prefer: Option<BackendKind>, required: bool, max_tokens: u16, q: &str) -> Vec<u8> {
+    request_with(
+        "Răspunzi în limba română, cu un singur cuvânt, fără punctuație.",
+        prefer,
+        required,
+        max_tokens,
+        q,
+    )
+}
+
+fn request_with(
+    system: &str,
+    prefer: Option<BackendKind>,
+    required: bool,
+    max_tokens: u16,
+    q: &str,
+) -> Vec<u8> {
     let p = Params {
         mode: AiMode::Text,
         prefer,
@@ -63,13 +79,7 @@ fn request(prefer: Option<BackendKind>, required: bool, max_tokens: u16, q: &str
         temperature_milli: 0,
         deadline_ms: 0,
     };
-    let msgs = [
-        (
-            Role::System,
-            "Răspunzi în limba română, cu un singur cuvânt, fără punctuație.",
-        ),
-        (Role::User, q),
-    ];
+    let msgs = [(Role::System, system), (Role::User, q)];
     let mut b = [0u8; 512];
     let n = encode_request(&p, &msgs, &mut b).unwrap_or(0);
     b[..n].to_vec()
@@ -407,12 +417,29 @@ pub static TESTS: &[Test] = &[
             services::post("ai", SET_TIMEOUT, &1000u32.to_le_bytes())
                 .map_err(|_| "configurarea termenului a eșuat")?;
             let t0 = time::uptime_ns();
-            let r = infer(
-                None,
-                false,
-                400,
-                "Scrie o poveste lungă despre un far de pe malul mării.",
-            );
+            // Precondiția: o cerere care nu se poate încheia în 1 s (sute de tokeni pe CPU).
+            // Cu promptul „un singur cuvânt”, modelul a răspuns odată chiar în 1000 ms.
+            let r = services::call_bytes(
+                "ai",
+                INFER,
+                &request_with(
+                    "Răspunzi în limba română, pe larg, în cel puțin 300 de cuvinte.",
+                    None,
+                    false,
+                    400,
+                    "Scrie o poveste lungă despre un far de pe malul mării.",
+                ),
+            )
+            .and_then(|r| {
+                let d = AIResponse::decode(&r).map_err(|_| String::from("AIResponse invalid"))?;
+                Ok((
+                    d.outcome,
+                    d.backend,
+                    d.fallback,
+                    String::from(d.node),
+                    String::from(d.text),
+                ))
+            });
             let ms = (time::uptime_ns() - t0) / 1_000_000;
             services::post("ai", SET_TIMEOUT, &0u32.to_le_bytes())
                 .map_err(|_| "restabilirea termenului a eșuat")?;

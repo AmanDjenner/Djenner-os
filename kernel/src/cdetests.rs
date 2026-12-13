@@ -7,7 +7,8 @@
 use crate::process::{self, Status};
 use crate::tests::Test;
 use crate::usertests::{sleep_ms, wait_reaped};
-use crate::{aparare, contain, klog, mandate, scheduler, secjournal, services, time};
+use crate::{aparare, contain, klog, mandate, scheduler, secjournal, services, storage, time};
+use alloc::collections::BTreeSet;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -472,6 +473,352 @@ pub static TESTS: &[Test] = &[
             let _ = aparare::set_auto(false);
             if !ok {
                 return Err("aparare nu a pornit din nou din consolă");
+            }
+            Ok(())
+        },
+    },
+    Test {
+        id: "QUA-01",
+        name: "carantina expiră după 10 minute (timp virtual): nu mai devreme, eliberare controlată în jurnal; oprirea de urgență în carantină; nicio intrare rămasă",
+        run: |_| {
+            if !contain::list().is_empty() {
+                return Err(
+                    "au rămas carantine de la procese încheiate sau de la pornirea anterioară",
+                );
+            }
+            let (m, pid) = start("agent_spin", "qua-01")?;
+            sleep_ms(100);
+            let from = last_seq();
+            let t0 = time::uptime_ns();
+            contain::quarantine(0, pid, 0).map_err(|_| "carantina a fost refuzată")?;
+            let exp = contain::list()
+                .iter()
+                .find(|q| q.pid == pid)
+                .map_or(0, |q| q.expires_ns);
+            if exp < t0 + contain::DEFAULT_NS || exp > time::uptime_ns() + contain::DEFAULT_NS {
+                stop(m);
+                return Err("termenul implicit nu este de 10 minute");
+            }
+            sleep_ms(50);
+            // 9 minute virtuale: rămâne în carantină.
+            if !contain::expire(t0 + 540_000_000_000).is_empty()
+                || !contain::is_quarantined(pid)
+                || runs_advance(pid, 200)
+            {
+                stop(m);
+                return Err("carantina a expirat înainte de termen");
+            }
+            // 10 minute virtuale: eliberat de kernel.
+            let released = contain::expire(exp);
+            if released != [pid] || contain::is_quarantined(pid) {
+                stop(m);
+                return Err("carantina nu a expirat la termen");
+            }
+            let end = time::uptime_ns() + 2_000_000_000;
+            let mut runs = false;
+            while !runs && time::uptime_ns() < end {
+                runs = runs_advance(pid, 50);
+            }
+            if !runs {
+                stop(m);
+                return Err("procesul nu a fost reluat după expirare");
+            }
+            let ev = events_after(from);
+            let logged = ev.iter().any(|r| {
+                r.kind == EventKind::ContainmentAction
+                    && u64::from(r.pid) == pid
+                    && r.args[0] == 0
+                    && r.text().contains("expirată")
+            });
+            if !logged {
+                stop(m);
+                return Err("expirarea nu apare în jurnalul de securitate");
+            }
+            // Oprirea de urgență în timpul carantinei; intrarea dispare cu procesul.
+            contain::quarantine(0, pid, 0).map_err(|_| "a doua carantină a eșuat")?;
+            stop(m);
+            if process::status(pid) == Some(Status::Running) || contain::is_quarantined(pid) {
+                return Err("oprirea de urgență nu a încheiat procesul din carantină");
+            }
+            klog!(
+                Info,
+                Security,
+                "QUA-01: termen {} s; 9 min virtuale → în carantină, 10 min → eliberat și reluat",
+                (exp - t0) / 1_000_000_000
+            );
+            Ok(())
+        },
+    },
+    Test {
+        id: "QUA-02",
+        name: "carantina aplicată de aparare: termen fix de 10 min, păstrată la repornirea aparare, eliberare manuală; după expirare aparare nu o poate reînnoi, administratorul da",
+        run: |_| {
+            need(
+                aparare::set_auto(true),
+                "politica automată nu a putut fi setată",
+            )?;
+            let (m, pid) = start("atac_sondare", "qua-02")?;
+            let end = time::uptime_ns() + 6_000_000_000;
+            while !contain::is_quarantined(pid) && time::uptime_ns() < end {
+                sleep_ms(10);
+            }
+            let _ = aparare::set_auto(false);
+            let (apid, _) = aparare::pid();
+            let Some(q) = contain::list().into_iter().find(|q| q.pid == pid) else {
+                stop(m);
+                return Err("aparare nu a pus procesul în carantină");
+            };
+            let left = q.expires_ns.saturating_sub(time::uptime_ns());
+            if q.by != apid
+                || q.incident == 0
+                || !(590_000_000_000..=contain::DEFAULT_NS).contains(&left)
+            {
+                stop(m);
+                return Err("carantina lui aparare nu are autorul, incidentul sau termenul corect");
+            }
+            // Repornirea lui aparare nu atinge carantina (o ține kernelul).
+            process::terminate(
+                apid,
+                Status::Faulted(String::from(
+                    "simulare de test: cădere în timpul carantinei",
+                )),
+            );
+            if wait_new_instance(apid, 3000).is_none() || !contain::is_quarantined(pid) {
+                stop(m);
+                return Err("carantina nu a rămas după repornirea aparare");
+            }
+            // Eliberarea manuală a administratorului.
+            if contain::release(0, pid).is_err() || !runs_advance(pid, 300) {
+                stop(m);
+                return Err("eliberarea manuală a eșuat");
+            }
+            // Expirarea unei carantine cerute de aparare: reînnoirea automată e refuzată.
+            let (apid, _) = aparare::pid();
+            contain::quarantine(apid, pid, q.incident)
+                .map_err(|_| "carantina cerută de aparare a fost refuzată")?;
+            contain::expire(time::uptime_ns() + contain::DEFAULT_NS + 1_000_000_000);
+            if contain::is_quarantined(pid) {
+                stop(m);
+                return Err("carantina cerută de aparare nu a expirat");
+            }
+            if contain::quarantine(apid, pid, q.incident).is_ok() {
+                stop(m);
+                return Err("aparare a reînnoit o carantină expirată");
+            }
+            if contain::quarantine(0, pid, 0).is_err() {
+                stop(m);
+                return Err("administratorul nu a putut pune din nou procesul în carantină");
+            }
+            stop(m);
+            Ok(())
+        },
+    },
+    Test {
+        id: "QUA-03",
+        name: "identitatea la eliberare (PID refolosit, simulat): nicio eliberare a altui proces; ținte protejate refuzate",
+        run: |_| {
+            let (m, pid) = start("agent_spin", "qua-03")?;
+            sleep_ms(100);
+            let from = last_seq();
+            contain::quarantine(0, pid, 0).map_err(|_| "carantina a fost refuzată")?;
+            if !contain::test_forge_identity(pid) {
+                stop(m);
+                return Err("intrarea de carantină lipsește");
+            }
+            let released = contain::expire(time::uptime_ns() + contain::DEFAULT_NS + 1);
+            sleep_ms(50);
+            if !released.is_empty() || contain::is_quarantined(pid) || runs_advance(pid, 300) {
+                stop(m);
+                return Err("un proces cu altă identitate a fost eliberat la expirare");
+            }
+            contain::quarantine(0, pid, 0).map_err(|_| "a doua carantină a eșuat")?;
+            contain::test_forge_identity(pid);
+            if contain::release(0, pid).is_ok() || runs_advance(pid, 200) {
+                stop(m);
+                return Err("eliberarea manuală a ignorat identitatea");
+            }
+            let refused = events_after(from)
+                .iter()
+                .filter(|r| {
+                    r.kind == EventKind::ContainmentRefused
+                        && r.args[1] == pid
+                        && r.text().contains("identitatea")
+                })
+                .count();
+            // Ținte protejate.
+            let (apid, _) = aparare::pid();
+            let mut protected = 0;
+            for name in ["log", "registru", "resurse", "stocare"] {
+                if let Some(p) = services::pid_of(name) {
+                    protected += 1;
+                    if contain::quarantine(0, p, 0).is_ok() {
+                        stop(m);
+                        return Err("un serviciu de sistem a fost pus în carantină");
+                    }
+                }
+            }
+            if contain::quarantine(0, apid, 0).is_ok() || contain::quarantine(0, 0, 0).is_ok() {
+                stop(m);
+                return Err("aparare sau kernelul au fost puși în carantină");
+            }
+            stop(m);
+            if refused < 2 {
+                return Err("refuzurile de identitate nu apar în jurnal");
+            }
+            klog!(
+                Info,
+                Security,
+                "QUA-03: 2 eliberări refuzate (identitate), {} servicii + aparare + kernel protejate",
+                protected
+            );
+            Ok(())
+        },
+    },
+    Test {
+        id: "LOSS-01",
+        name: "evenimente pierdute: aparare oprit + inel plin (5000 de evenimente) — pierderile numărate exact, toate cele prioritare păstrate și livrate, raport la revenire, oprirea de urgență în timpul inundării, lanț intact",
+        run: |_| {
+            need(aparare::stop_service(), "aparare nu a putut fi oprit")?;
+            let (a0, _) = secjournal::analysis();
+            let (m, pid) = start("agent_spin", "loss-01")?;
+            let mut stop_ms = u64::MAX;
+            let t0 = time::uptime_ns();
+            for i in 0..5000u64 {
+                let sev = if i % 500 == 0 {
+                    Severity::High
+                } else {
+                    Severity::Low
+                };
+                secjournal::test_emit(sev, "test P4", i);
+                if i == 2500 {
+                    let t = time::uptime_ns();
+                    stop(m);
+                    stop_ms = (time::uptime_ns() - t) / 1_000_000;
+                }
+            }
+            let flood_ms = (time::uptime_ns() - t0) / 1_000_000;
+            sleep_ms(300);
+            if process::status(pid) == Some(Status::Running) || stop_ms > 1000 {
+                return Err("oprirea de urgență a întârziat în timpul inundării");
+            }
+            let (a1, _) = secjournal::analysis();
+            let last = last_seq();
+            let present: BTreeSet<u64> = events_after(a0.cursor).iter().map(|r| r.seq).collect();
+            let missing = (a0.cursor + 1..=last)
+                .filter(|s| !present.contains(s))
+                .count() as u64;
+            let counted = (a1.lost + a1.lost_critical) - (a0.lost + a0.lost_critical);
+            let high = events_after(a0.cursor)
+                .iter()
+                .filter(|r| r.text() == "test P4" && r.severity == Severity::High)
+                .count();
+            klog!(
+                Info,
+                Security,
+                "LOSS-01: 5000 evenimente în {flood_ms} ms; lipsă din memorie {missing}, numărate de kernel {counted}; prioritare păstrate {} (testul: {high}/10); oprirea de urgență {stop_ms} ms",
+                a1.retained_now
+            );
+            if missing == 0 || missing != counted {
+                return Err("evenimentele pierdute nu au fost numărate exact");
+            }
+            if high != 10 || a1.lost_critical != a0.lost_critical {
+                return Err("evenimente prioritare au fost pierdute");
+            }
+            if secjournal::verify_memory().is_err() {
+                return Err("lanțul din memorie nu se mai verifică după inundare");
+            }
+            // Revenirea lui aparare: raportul `Gap` cu numărul exact, prioritarele livrate.
+            let before = last_seq();
+            need(aparare::start_service(), "aparare nu a putut fi pornit")?;
+            let Some((_, _)) = wait_new_instance(0, 3000) else {
+                return Err("aparare nu a pornit");
+            };
+            sleep_ms(400);
+            let gap: u64 = events_after(before)
+                .iter()
+                .filter(|r| r.kind == EventKind::AnalysisGap && r.source == Source::Kernel)
+                .map(|r| r.args[2])
+                .sum();
+            let (a2, _) = secjournal::analysis();
+            let total = (a2.lost + a2.lost_critical) - (a0.lost + a0.lost_critical);
+            let status = aparare::call(proto::STATUS, &[]).unwrap_or_default();
+            klog!(
+                Info,
+                Security,
+                "LOSS-01: la revenire — raportate {gap}, numărate de kernel {total} (inclusiv cele din timpul revenirii); prioritare rămase {}",
+                a2.retained_now
+            );
+            if gap != total || a2.retained_now != 0 || a2.cursor < last {
+                return Err(
+                    "raportul pierderii sau livrarea celor prioritare nu s-a făcut la revenire",
+                );
+            }
+            // Copia pe disc continuă peste golul declarat (dacă există disc).
+            if storage::available() {
+                // Ritmul copiei: cel mult 64 de loturi de 25 la fiecare 2 s.
+                let t = time::uptime_ns();
+                let end = t + 20_000_000_000;
+                while secjournal::stats().3 < last && time::uptime_ns() < end {
+                    sleep_ms(100);
+                }
+                if !secjournal::disk_active() || secjournal::stats().3 < last {
+                    return Err("copia pe disc a jurnalului s-a oprit după inundare");
+                }
+                klog!(
+                    Info,
+                    Security,
+                    "LOSS-01: copia pe disc a continuat peste golul declarat; a ajuns la seq {last} în {} ms",
+                    (time::uptime_ns() - t) / 1_000_000
+                );
+            }
+            if !status.contains(&format!("raportate de kernel): {}", a2.lost)) {
+                return Err("aparare nu raportează pierderile anunțate de kernel");
+            }
+            Ok(())
+        },
+    },
+    Test {
+        id: "LOSS-02",
+        name: "coada prioritară plină: pierderea evenimentelor prioritare nu e silențioasă (număr exact, „gol” de risc ridicat, eroare la consolă); kernelul rămâne disponibil",
+        run: |_| {
+            need(aparare::stop_service(), "aparare nu a putut fi oprit")?;
+            let (a0, _) = secjournal::analysis();
+            let n_high = secjournal::RETAIN as u64 + 200;
+            for i in 0..n_high {
+                secjournal::test_emit(Severity::High, "test P4 prioritar", i);
+            }
+            for i in 0..4200u64 {
+                secjournal::test_emit(Severity::Low, "test P4", i);
+            }
+            let (a1, _) = secjournal::analysis();
+            let lost_crit = a1.lost_critical - a0.lost_critical;
+            let kept = events_after(a0.cursor)
+                .iter()
+                .filter(|r| r.text() == "test P4 prioritar")
+                .count() as u64;
+            klog!(
+                Info,
+                Security,
+                "LOSS-02: {n_high} prioritare emise, {kept} păstrate, {lost_crit} pierdute și numărate"
+            );
+            if lost_crit == 0 || kept + lost_crit < n_high || a1.retained_now != secjournal::RETAIN
+            {
+                return Err("pierderea evenimentelor prioritare nu a fost numărată");
+            }
+            let before = last_seq();
+            need(aparare::start_service(), "aparare nu a putut fi pornit")?;
+            if wait_new_instance(0, 3000).is_none() {
+                return Err("aparare nu a pornit");
+            }
+            sleep_ms(400);
+            let reported = events_after(before).iter().any(|r| {
+                r.kind == EventKind::AnalysisGap
+                    && r.source == Source::Kernel
+                    && r.severity == Severity::High
+                    && r.args[3] == lost_crit
+            });
+            if !reported {
+                return Err("pierderea prioritarelor nu a fost raportată cu risc ridicat");
             }
             Ok(())
         },

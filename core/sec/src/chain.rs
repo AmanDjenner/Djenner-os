@@ -162,21 +162,40 @@ pub enum Start {
 /// Reguli: fiecare `prev_hash` = hash-ul înregistrării anterioare; o înregistrare `Boot` cu
 /// `seq = 1` deschide o pornire nouă și trebuie legată prin [`genesis`]; un salt de `seq`
 /// e permis doar dacă lipsa e declarată ulterior, în aceeași pornire, de o înregistrare `Gap`
-/// a kernelului (`args = [prima, ultima]`).
+/// a kernelului (`args = [prima, ultima]`). Salturile succesive încă nedeclarate se unesc într-un
+/// singur interval, pe care declarația trebuie să-l acopere integral.
 pub fn verify(data: &[u8], start: Start) -> Result<Verified, Break> {
+    match verify_with(data, start, None)? {
+        (v, None) => Ok(v),
+        (_, Some((from, to, _))) => Err(Break::UndeclaredGap { from, to }),
+    }
+}
+
+/// Golul încă nedeclarat: (prima, ultima, câte lipsesc efectiv).
+pub type PendingGap = (u64, u64, u64);
+
+/// Ca [`verify`], pentru loturi succesive (copia pe disc): golul nedeclarat la sfârșitul
+/// lotului nu e o eroare, ci se întoarce, iar lotul următor îl primește în `pending`.
+/// Verificarea întregului fișier ([`verify`]) rămâne strictă: un gol nedeclarat până la capăt
+/// e o ruptură.
+pub fn verify_with(
+    data: &[u8],
+    start: Start,
+    pending: Option<PendingGap>,
+) -> Result<(Verified, Option<PendingGap>), Break> {
     let (mut head, mut last, base) = match start {
         Start::File(b) => (None, (0u64, 0u64), b),
         Start::After(h, s) => (Some(h), (0, s), [0; 32]),
     };
     let mut boots = 0;
-    let mut pending: Option<(u64, u64)> = None;
+    let mut pending: Option<PendingGap> = pending;
     let mut declared = 0u64;
     let n = data.len() / RECORD_SIZE;
     for i in 0..n {
         let raw = &data[i * RECORD_SIZE..(i + 1) * RECORD_SIZE];
         let r = SecRecord::decode(raw).map_err(|_| Break::Invalid { index: i })?;
         if r.kind == EventKind::Boot && r.seq == 1 {
-            if let Some((from, to)) = pending {
+            if let Some((from, to, _)) = pending {
                 return Err(Break::UndeclaredGap { from, to });
             }
             let expect = genesis(r.args[0], &head.unwrap_or(base));
@@ -202,9 +221,13 @@ pub fn verify(data: &[u8], start: Start) -> Result<Verified, Break> {
                         seq: r.seq,
                     });
                 }
-            } else if r.seq > last.1 + 1 && pending.is_none() {
+            } else if r.seq > last.1 + 1 {
                 // Înregistrări lipsă: legătura nu se poate verifica; golul trebuie declarat.
-                pending = Some((last.1 + 1, r.seq - 1));
+                let missing = r.seq - last.1 - 1;
+                pending = Some(match pending {
+                    Some((from, _, n)) => (from, r.seq - 1, n + missing),
+                    None => (last.1 + 1, r.seq - 1, missing),
+                });
             } else {
                 return Err(Break::Sequence {
                     index: i,
@@ -212,11 +235,11 @@ pub fn verify(data: &[u8], start: Start) -> Result<Verified, Break> {
                 });
             }
             if r.kind == EventKind::Gap
-                && let Some((from, to)) = pending
+                && let Some((from, to, n)) = pending
                 && r.args[0] <= from
                 && r.args[1] >= to
             {
-                declared += to - from + 1;
+                declared += n;
                 pending = None;
             }
             last.1 = r.seq;
@@ -226,16 +249,16 @@ pub fn verify(data: &[u8], start: Start) -> Result<Verified, Break> {
     if !data.len().is_multiple_of(RECORD_SIZE) {
         return Err(Break::Invalid { index: n });
     }
-    if let Some((from, to)) = pending {
-        return Err(Break::UndeclaredGap { from, to });
-    }
-    Ok(Verified {
-        records: n,
-        boots,
-        last,
-        head: head.unwrap_or([0; 32]),
-        declared_gaps: declared,
-    })
+    Ok((
+        Verified {
+            records: n,
+            boots,
+            last,
+            head: head.unwrap_or([0; 32]),
+            declared_gaps: declared,
+        },
+        pending,
+    ))
 }
 
 /// Compară o copie cu un sigiliu extern (`pornire`, `seq`, hash): înregistrarea sigilată
@@ -392,5 +415,54 @@ mod tests {
         boot_records(&mut c2, 2, &mut nv);
         assert!(verify(&nv, Start::File(c.head)).is_ok());
         assert!(verify(&nv, Start::File([0; 32])).is_err());
+    }
+
+    #[test]
+    fn golul_declarat_in_alt_lot_si_golurile_succesive() {
+        // Pe disc ajung: 1–3, (4–5 lipsă), 6, (7 lipsă), 8, apoi declarația cumulativă [4, 7].
+        let mut c = Chain::new(1, &[0; 32]);
+        let mut v = Vec::new();
+        boot_records(&mut c, 3, &mut v);
+        let lost = |c: &mut Chain| {
+            let mut r = SecRecord::new(EventKind::Finding, Severity::Info, 0, 0, "pierdut");
+            c.append(&mut r);
+        };
+        lost(&mut c);
+        lost(&mut c);
+        let mut r = SecRecord::new(EventKind::CapDenied, Severity::Low, 0, 0, "6");
+        v.extend_from_slice(&c.append(&mut r));
+        lost(&mut c);
+        let mut r = SecRecord::new(EventKind::CapDenied, Severity::Low, 0, 0, "8");
+        v.extend_from_slice(&c.append(&mut r));
+        let split = v.len();
+        let mut g =
+            SecRecord::new(EventKind::Gap, Severity::Medium, 0, 0, "gol").with_args([4, 7, 0, 0]);
+        v.extend_from_slice(&c.append(&mut g));
+        // Fișierul întreg: golurile unite (4–7, 3 lipsă) sunt acoperite de declarație.
+        assert_eq!(verify(&v, Start::File([0; 32])).unwrap().declared_gaps, 3);
+        // Pe loturi: primul lot lasă golul în așteptare, al doilea îl declară.
+        let (a, p) = verify_with(&v[..split], Start::File([0; 32]), None).unwrap();
+        assert_eq!(p, Some((4, 7, 3)));
+        assert_eq!(
+            verify(&v[..split], Start::File([0; 32])),
+            Err(Break::UndeclaredGap { from: 4, to: 7 })
+        );
+        let (b, p) = verify_with(&v[split..], Start::After(a.head, a.last.1), p).unwrap();
+        assert_eq!((p, b.declared_gaps), (None, 3));
+        // O declarație care nu acoperă primul gol nu e acceptată.
+        let mut c = Chain::new(1, &[0; 32]);
+        let mut v = Vec::new();
+        boot_records(&mut c, 3, &mut v);
+        lost(&mut c);
+        let mut r = SecRecord::new(EventKind::CapDenied, Severity::Low, 0, 0, "5");
+        v.extend_from_slice(&c.append(&mut r));
+        lost(&mut c);
+        let mut g =
+            SecRecord::new(EventKind::Gap, Severity::Medium, 0, 0, "gol").with_args([6, 6, 0, 0]);
+        v.extend_from_slice(&c.append(&mut g));
+        assert_eq!(
+            verify(&v, Start::File([0; 32])),
+            Err(Break::UndeclaredGap { from: 4, to: 6 })
+        );
     }
 }

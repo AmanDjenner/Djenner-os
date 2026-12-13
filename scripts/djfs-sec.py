@@ -95,8 +95,9 @@ def verify(data, start):
             if seq == last_seq + 1:
                 if prev != head:
                     raise ValueError(f"legătură ruptă la înregistrarea {i} (seq {seq})")
-            elif seq > last_seq + 1 and pending is None:
-                pending = (last_seq + 1, seq - 1)
+            elif seq > last_seq + 1:
+                # Salturile succesive nedeclarate se unesc; declarația trebuie să le acopere.
+                pending = (pending[0] if pending else last_seq + 1, seq - 1)
             else:
                 raise ValueError(f"secvență invalidă la înregistrarea {i} (seq {seq})")
             if kind == GAP and pending and args[0] <= pending[0] and args[1] >= pending[1]:

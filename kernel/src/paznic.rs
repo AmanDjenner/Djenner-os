@@ -14,6 +14,7 @@ fn run() {
         crate::secjournal::tick();
         crate::control::tick();
         crate::aparare::tick();
+        crate::contain::expire(time::uptime_ns());
         scheduler::sleep_until(time::uptime_ns() + PERIOD_NS);
     }
 }

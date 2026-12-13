@@ -1695,22 +1695,40 @@ pub fn quarantine(arg: &str) -> Result<(), String> {
         if l.is_empty() {
             say!(console::WHITE, "  niciun proces în carantină\n");
         }
-        for (pid, inc) in l {
+        let now = time::uptime_ns();
+        for q in l {
             say!(
                 console::YELLOW,
-                "  {pid} „{}” — {}\n",
-                crate::process::name_of(pid).unwrap_or("?"),
-                if inc == 0 {
-                    String::from("din consolă")
+                "  {} „{}” — {}{}; expiră în {} s\n",
+                q.pid,
+                crate::process::name_of(q.pid).unwrap_or("?"),
+                if q.by == 0 {
+                    "din consolă"
                 } else {
-                    alloc::format!("incidentul {inc}")
-                }
+                    "de aparare"
+                },
+                if q.incident == 0 {
+                    String::new()
+                } else {
+                    alloc::format!(", incidentul {}", q.incident)
+                },
+                q.expires_ns.saturating_sub(now) / 1_000_000_000
             );
         }
         return Ok(());
     }
-    let pid = parse_id(arg, "carantina <PID>")?;
-    crate::contain::quarantine(0, pid, 0).map_err(|e| match e {
+    let usage = "carantina <PID> [minute] (implicit 10, cel mult 1440)";
+    let mut words = arg.split_whitespace();
+    let pid = parse_id(words.next().unwrap_or(""), usage)?;
+    let minutes: u64 = match words.next() {
+        None => 10,
+        Some(w) => w
+            .parse()
+            .ok()
+            .filter(|m| (1..=1440).contains(m))
+            .ok_or_else(|| format!("folosire: {usage}"))?,
+    };
+    crate::contain::quarantine_for(0, pid, 0, minutes * 60_000_000_000).map_err(|e| match e {
         djenner_abi::error::ErrorCode::PermissionDenied => {
             "ținta e protejată (serviciu de sistem sau fir al kernelului); doar agenții pot fi puși în carantină".to_string()
         }
@@ -1746,7 +1764,7 @@ pub fn defense(arg: &str) -> Result<(), String> {
     let words: Vec<&str> = arg.split_whitespace().collect();
     let text = match words.as_slice() {
         [] => {
-            say!(console::WHITE, "  {}\n", crate::aparare::supervision());
+            print_lines(&crate::aparare::supervision());
             crate::aparare::call(djenner_abi::secev::aparare::STATUS, &[])?
         }
         ["auto", "da"] => crate::aparare::set_auto(true)?,

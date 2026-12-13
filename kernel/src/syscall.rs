@@ -679,6 +679,12 @@ fn handle(pid: TaskId, call: Syscall, a: [u64; 6]) -> Result<u64, ErrorCode> {
                 bytes.extend_from_slice(r);
             }
             memory::copy_to_user(pml4, a[2], &bytes)?;
+            if let Some(last) = recs.last() {
+                crate::secjournal::mark_read(
+                    pid,
+                    u64::from_le_bytes(last[..8].try_into().unwrap_or([0; 8])),
+                );
+            }
             Ok(recs.len() as u64)
         }
         Syscall::SecSubscribe => {

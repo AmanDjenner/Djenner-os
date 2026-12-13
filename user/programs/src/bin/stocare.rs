@@ -318,6 +318,8 @@ struct SecCopy {
     /// Explicația rupturii găsite la montare (segmentul e în carantină).
     broken: Option<String>,
     state: String,
+    /// Gol din lotul anterior încă nedeclarat de kernel (declarația vine într-un lot următor).
+    pending_gap: Option<secchain::PendingGap>,
 }
 
 struct Store {
@@ -537,6 +539,7 @@ impl Store {
                     records: 0,
                     broken: Some(e.ro()),
                     state: format!("ilizibil: {}", e.ro()),
+                    pending_gap: None,
                 };
             }
         };
@@ -547,6 +550,7 @@ impl Store {
                 records: 0,
                 broken: None,
                 state: "gol (prima pornire cu jurnal de securitate)".into(),
+                pending_gap: None,
             };
         }
         match secchain::verify(&data, Start::File(start)) {
@@ -562,6 +566,7 @@ impl Store {
                     v.declared_gaps,
                     hex(&v.head)
                 ),
+                pending_gap: None,
             },
             Err(b) => {
                 let mut why = String::new();
@@ -572,6 +577,7 @@ impl Store {
                     records: 0,
                     broken: Some(why.clone()),
                     state: format!("LANȚ RUPT la montare ({why}); segment pus în carantină"),
+                    pending_gap: None,
                 }
             }
         }
@@ -582,7 +588,12 @@ impl Store {
         if p.is_empty() || !p.len().is_multiple_of(RECORD_SIZE) {
             return Err("lot invalid".into());
         }
-        let v = secchain::verify(p, Start::After(self.sec.head, self.sec.seq)).map_err(|b| {
+        let (v, pending) = secchain::verify_with(
+            p,
+            Start::After(self.sec.head, self.sec.seq),
+            self.sec.pending_gap,
+        )
+        .map_err(|b| {
             let mut s = String::from("lotul nu continuă lanțul de pe disc: ");
             let _ = b.ro(&mut s);
             s
@@ -593,6 +604,7 @@ impl Store {
         self.sec.head = v.head;
         self.sec.seq = v.last.1;
         self.sec.records += v.records as u64;
+        self.sec.pending_gap = pending;
         Ok(Vec::new())
     }
 
@@ -1089,6 +1101,7 @@ fn main() -> i64 {
             records: 0,
             broken: None,
             state: "inactiv".into(),
+            pending_gap: None,
         },
         fs: None,
         error: "discul nu a fost inițializat".into(),

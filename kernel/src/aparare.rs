@@ -254,9 +254,15 @@ pub fn set_auto(on: bool) -> Result<String, String> {
 
 /// Rândul de supraveghere pentru `aparare` în consolă.
 pub fn supervision() -> String {
+    let (a, _) = secjournal::analysis();
     let s = S.lock();
     let running = s.pid != 0 && process::status(s.pid) == Some(Status::Running);
-    format!(
+    let analysis = format!(
+        "analiza jurnalului (kernel): citit până la seq {}; pierdute înainte de analiză: {} în {} \
+         intervale; prioritare păstrate acum {} (în total {}), prioritare pierdute: {}",
+        a.cursor, a.lost, a.intervals, a.retained_now, a.retained_total, a.lost_critical
+    );
+    let sup = format!(
         "supravegherea kernelului: {}; procesul {} ({}); reporniri automate: {}; răspuns automat \
          (reținut de kernel): {}",
         if !s.enabled {
@@ -274,5 +280,6 @@ pub fn supervision() -> String {
         } else {
             "doar recomandări"
         }
-    )
+    );
+    format!("{sup}\n{analysis}")
 }

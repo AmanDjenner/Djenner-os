@@ -69,8 +69,9 @@ struct Defense {
     replay_until: u64,
     /// Prima înregistrare disponibilă la pornire.
     first_seen: u64,
-    /// Înregistrări pierdute (ieșite din memorie înainte de analiză).
+    /// Pierderile raportate de kernel (`Gap` de analiză): evenimente și dintre ele prioritare.
     lost: u64,
+    lost_critical: u64,
     actions_ok: u64,
     actions_refused: u64,
     refused_requests: u64,
@@ -122,6 +123,7 @@ impl Defense {
             replay_until: 0,
             first_seen: 0,
             lost: 0,
+            lost_critical: 0,
             actions_ok: 0,
             actions_refused: 0,
             refused_requests: 0,
@@ -170,24 +172,7 @@ impl Defense {
     /// Analizează tot ce e nou în jurnal.
     fn pump(&mut self) {
         let mut recs = Vec::new();
-        let start = self.last;
-        let (_, first) = Self::scan(start, 0, |r| recs.push(*r));
-        if let Some(f) = first
-            && start != 0
-            && f > start + 1
-        {
-            let n = f - start - 1;
-            self.lost += n;
-            djenner_rt::log_with(
-                LogLevel::Warn,
-                &format!(
-                    "aparare: {n} evenimente au ieșit din memoria jurnalului înainte de analiză \
-                     (seq {}–{})",
-                    start + 1,
-                    f - 1
-                ),
-            );
-        }
+        let _ = Self::scan(self.last, 0, |r| recs.push(*r));
         for r in &recs {
             self.observe(r);
         }
@@ -195,6 +180,21 @@ impl Defense {
 
     fn observe(&mut self, r: &SecRecord) {
         self.last = r.seq;
+        // Contabilitatea exactă a pierderilor o ține kernelul (P4); aici doar o însumăm.
+        if r.kind == EventKind::AnalysisGap && r.source == Source::Kernel {
+            self.lost += r.args[2] - r.args[3];
+            self.lost_critical += r.args[3];
+            if r.seq > self.replay_until {
+                djenner_rt::log_with(
+                    LogLevel::Warn,
+                    &format!(
+                        "aparare: kernelul raportează {} evenimente neanalizate (seq {}–{}), \
+                         dintre care {} prioritare pierdute",
+                        r.args[2], r.args[0], r.args[1], r.args[3]
+                    ),
+                );
+            }
+        }
         let Some(d) = self.rules.observe(r) else {
             return;
         };
@@ -341,9 +341,9 @@ impl Defense {
         }
         let _ = writeln!(
             s,
-            "istoric disponibil de la seq {}; evenimente pierdute înainte de analiză: {}; \
-             cereri refuzate: {}",
-            self.first_seen, self.lost, self.refused_requests
+            "istoric disponibil de la seq {}; evenimente pierdute înainte de analiză (raportate \
+             de kernel): {}, prioritare pierdute: {}; cereri refuzate: {}",
+            self.first_seen, self.lost, self.lost_critical, self.refused_requests
         );
         s
     }

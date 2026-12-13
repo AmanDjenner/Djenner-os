@@ -320,6 +320,7 @@ pub fn terminate(id: TaskId, status: Status) {
         mandate::release_memory(m, pages);
     }
     scheduler::mark_dead(id);
+    crate::contain::forget(id);
     cap::destroy_space(id);
     let freed = memory::destroy_user_half(pml4);
     mandate::detach(id);

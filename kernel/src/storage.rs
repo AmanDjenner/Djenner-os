@@ -213,7 +213,16 @@ pub fn shutdown_flush() {
         return;
     }
     flush();
-    flush_security();
+    // După o inundare copia poate fi în urmă cu mii de înregistrări (o trecere = cel mult 1600):
+    // se golește până la capăt, cât timp avansează (cel mult 30 s).
+    let end = time::uptime_ns() + 30_000_000_000;
+    loop {
+        let sent = flush_security();
+        let (_, seq, _) = crate::secjournal::checkpoint();
+        if crate::secjournal::stats().3 >= seq || sent == 0 || time::uptime_ns() > end {
+            break;
+        }
+    }
     let (_, seq, _) = crate::secjournal::checkpoint();
     if crate::secjournal::stats().3 >= seq {
         crate::secjournal::seal("oprire");

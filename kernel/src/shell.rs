@@ -124,8 +124,8 @@ const COMMANDS: &[(&str, &str)] = &[
         "sigiliu nou: capătul lanțului, scris și pe serial",
     ),
     (
-        "carantina [PID]",
-        "suspendă un agent (reversibil), independent de aparare",
+        "carantina [PID [minute]]",
+        "suspendă un agent (reversibil, expiră implicit în 10 min), independent de aparare",
     ),
     ("elibereaza <PID>", "scoate un agent din carantină"),
     (

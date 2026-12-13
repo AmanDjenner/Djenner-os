@@ -29,6 +29,50 @@ const EARLY_MAX: usize = 512;
 const RATE_PER_SEC: u32 = 50;
 const SEAL_EVERY: u32 = 256;
 const SEAL_PERIOD_NS: u64 = 60_000_000_000;
+/// Evenimente prioritare păstrate după ce au ieșit din inel, până le citește abonatul.
+pub const RETAIN: usize = 1024;
+/// Intervale de pierdere reținute pentru consolă.
+const LOSS_HISTORY: usize = 64;
+
+/// Evenimentele care nu se pierd fără urmă: risc ridicat/critic și deciziile de securitate.
+fn priority(kind: u16, severity: u8) -> bool {
+    severity >= Severity::High as u8
+        || [
+            EventKind::ContainmentAction,
+            EventKind::ContainmentRefused,
+            EventKind::EmergencyStop,
+            EventKind::ServiceDown,
+            EventKind::ServiceRestarted,
+            EventKind::Incident,
+            EventKind::Flood,
+            EventKind::Gap,
+            EventKind::AnalysisGap,
+            EventKind::ProcFault,
+            EventKind::DacpRejected,
+        ]
+        .iter()
+        .any(|k| *k as u16 == kind)
+}
+
+fn seq_of(b: &[u8; RECORD_SIZE]) -> u64 {
+    u64::from_le_bytes(b[..8].try_into().unwrap_or([0; 8]))
+}
+
+/// Contabilitatea pierderilor pentru analiză (P4).
+#[derive(Clone, Copy, Default)]
+pub struct Analysis {
+    /// Ultima înregistrare citită de abonat (`aparare`).
+    pub cursor: u64,
+    /// Evenimente ieșite din memorie necitite (fără cele păstrate prioritar).
+    pub lost: u64,
+    /// Evenimente prioritare pierdute (coada prioritară plină) — raportate ca eroare.
+    pub lost_critical: u64,
+    /// Evenimente prioritare păstrate acum / în total.
+    pub retained_now: usize,
+    pub retained_total: u64,
+    /// Intervale de pierdere raportate.
+    pub intervals: usize,
+}
 
 struct Journal {
     chain: Option<Chain>,
@@ -41,6 +85,12 @@ struct Journal {
     persisted: u64,
     /// Pe disc: activ dacă `stocare` a răspuns la `SEC_HEAD`.
     disk: bool,
+    /// Primul `seq` care lipsește de pe disc și a cărui declarație (`Gap`) nu a ajuns încă pe
+    /// disc, și `seq`-ul ultimei declarații: declarațiile sunt cumulative, ca o declarație
+    /// pierdută să fie acoperită de următoarea.
+    disk_gap: Option<(u64, u64)>,
+    /// Lotul în curs conține declarația: la acceptarea lui, golul e închis.
+    batch_decl: bool,
     rate: BTreeMap<u32, (u64, u32, u32)>,
     since_seal: u32,
     last_seal_ns: u64,
@@ -49,6 +99,15 @@ struct Journal {
     /// Evenimente emise în total (inclusiv cele agregate).
     emitted: u64,
     suppressed: u64,
+    analysis: Analysis,
+    retained: VecDeque<[u8; RECORD_SIZE]>,
+    /// Pierderea încă neraportată: (de la, până la, număr, critice).
+    pending: Option<(u64, u64, u64, u64)>,
+    losses: Vec<(u64, u64, u64, u64)>,
+    /// Când a început pierderea încă neraportată.
+    pending_since_ns: u64,
+    /// Avertismentul „abonatul nu citește” a fost dat pentru pierderea curentă.
+    warned: bool,
 }
 
 static J: SpinLock<Journal> = SpinLock::new(Journal {
@@ -58,6 +117,8 @@ static J: SpinLock<Journal> = SpinLock::new(Journal {
     ring: VecDeque::new(),
     persisted: 0,
     disk: false,
+    disk_gap: None,
+    batch_decl: false,
     rate: BTreeMap::new(),
     since_seal: 0,
     last_seal_ns: 0,
@@ -65,6 +126,19 @@ static J: SpinLock<Journal> = SpinLock::new(Journal {
     notified: 0,
     emitted: 0,
     suppressed: 0,
+    analysis: Analysis {
+        cursor: 0,
+        lost: 0,
+        lost_critical: 0,
+        retained_now: 0,
+        retained_total: 0,
+        intervals: 0,
+    },
+    retained: VecDeque::new(),
+    pending: None,
+    losses: Vec::new(),
+    pending_since_ns: 0,
+    warned: false,
 });
 
 fn hex8(h: &[u8; 32]) -> String {
@@ -95,12 +169,50 @@ fn push(j: &mut Journal, mut rec: SecRecord) -> bool {
         return false;
     };
     let b = chain.append(&mut rec);
-    if j.ring.len() == RING {
-        j.ring.pop_front();
+    if j.ring.len() == RING
+        && let Some(old) = j.ring.pop_front()
+    {
+        evict(j, old);
     }
     j.ring.push_back(b);
     j.since_seal += 1;
     j.since_seal >= SEAL_EVERY
+}
+
+fn note_loss(j: &mut Journal, seq: u64, critical: bool) {
+    if j.pending.is_none() {
+        j.pending_since_ns = time::uptime_ns();
+    }
+    let p = j.pending.get_or_insert((seq, seq, 0, 0));
+    p.0 = p.0.min(seq);
+    p.1 = p.1.max(seq);
+    p.2 += 1;
+    if critical {
+        p.3 += 1;
+        j.analysis.lost_critical += 1;
+    } else {
+        j.analysis.lost += 1;
+    }
+}
+
+/// O înregistrare iese din inel: dacă abonatul nu a citit-o, e păstrată (prioritară) sau
+/// numărată exact ca pierdută. Nu blochează niciodată.
+fn evict(j: &mut Journal, old: [u8; RECORD_SIZE]) {
+    let seq = seq_of(&old);
+    if seq <= j.analysis.cursor {
+        return;
+    }
+    if priority(u16::from_le_bytes([old[16], old[17]]), old[18]) {
+        if j.retained.len() == RETAIN
+            && let Some(x) = j.retained.pop_front()
+        {
+            note_loss(j, seq_of(&x), true);
+        }
+        j.retained.push_back(old);
+        j.analysis.retained_total += 1;
+    } else {
+        note_loss(j, seq, false);
+    }
 }
 
 /// Sigiliu: capătul curent pe serial (martorul extern) și o înregistrare `Checkpoint`.
@@ -243,13 +355,52 @@ pub fn init(boot: u64, prev_head: [u8; 32], prev_seq: u64, disk: bool, broken: O
 }
 
 /// Înregistrările cu `seq > after` (cel mult `max`) din memorie.
+/// Înregistrările prioritare păstrate (mai vechi decât inelul) vin primele, în ordinea `seq`.
 pub fn read(after: u64, max: usize) -> Vec<[u8; RECORD_SIZE]> {
     let j = J.lock();
-    let first = j.ring.front().map_or(0, |b| {
-        u64::from_le_bytes(b[..8].try_into().unwrap_or([0; 8]))
-    });
+    let mut out: Vec<[u8; RECORD_SIZE]> = j
+        .retained
+        .iter()
+        .filter(|b| seq_of(b) > after)
+        .take(max)
+        .copied()
+        .collect();
+    let first = j.ring.front().map_or(0, seq_of);
     let skip = after.saturating_add(1).saturating_sub(first.max(1)) as usize;
-    j.ring.iter().skip(skip).take(max).copied().collect()
+    let room = max - out.len();
+    out.extend(j.ring.iter().skip(skip).take(room).copied());
+    out
+}
+
+/// Abonatul a citit până la `upto` (`SecRead`): cursorul analizei avansează, iar înregistrările
+/// prioritare livrate nu mai sunt păstrate.
+pub fn mark_read(pid: TaskId, upto: u64) {
+    let mut j = J.lock();
+    if j.subscriber.map(|(p, _)| p) != Some(pid) || upto <= j.analysis.cursor {
+        return;
+    }
+    j.analysis.cursor = upto;
+    j.retained.retain(|b| seq_of(b) > upto);
+}
+
+/// Copia pe disc e activă (nu a fost oprită de un lot refuzat).
+pub fn disk_active() -> bool {
+    J.lock().disk
+}
+
+/// Contabilitatea pierderilor și ultimele intervale (de la, până la, număr, critice).
+pub fn analysis() -> (Analysis, Vec<(u64, u64, u64, u64)>) {
+    let j = J.lock();
+    let mut a = j.analysis;
+    a.retained_now = j.retained.len();
+    a.intervals = j.losses.len();
+    (a, j.losses.clone())
+}
+
+/// **Doar pentru teste**: un eveniment al kernelului fără limitarea pe proces (inundarea
+/// jurnalului în testele P4).
+pub fn test_emit(sev: Severity, text: &str, n: u64) {
+    emit(SecRecord::new(EventKind::Finding, sev, 0, 0, text).with_args([n, 0, 0, 0]));
 }
 
 /// Capătul anterior de care e legată pornirea curentă.
@@ -315,6 +466,10 @@ pub fn tick() {
     let now = time::uptime_ns();
     let sec = now / 1_000_000_000;
     let mut floods = Vec::new();
+    // Starea abonatului se află fără lacătul jurnalului (ordinea lacătelor: niciodată
+    // procesele sub jurnal).
+    let sub = J.lock().subscriber.map(|(p, _)| p);
+    let reading = sub.is_some_and(|p| process::status(p) == Some(process::Status::Running));
     let notify = {
         let mut j = J.lock();
         for (pid, e) in j.rate.iter_mut() {
@@ -327,15 +482,79 @@ pub fn tick() {
         if j.chain.is_some() && now.saturating_sub(j.last_seal_ns) >= SEAL_PERIOD_NS {
             seal_locked(&mut j, "periodic");
         }
+        // Fără abonat, fiecare `Gap` ar scoate din inel o altă înregistrare necitită: pierderea
+        // se acumulează (exact) și se raportează când abonatul revine sau la cel mult 60 s.
+        let due = reading || now.saturating_sub(j.pending_since_ns) >= SEAL_PERIOD_NS;
+        let first_warning = j.pending.is_some() && !reading && !j.warned;
+        if first_warning {
+            j.warned = true;
+        }
+        let loss = if due { j.pending.take() } else { None };
+        if loss.is_some() {
+            j.warned = false;
+        }
+        if let Some(l) = loss {
+            if j.losses.len() == LOSS_HISTORY {
+                j.losses.remove(0);
+            }
+            j.losses.push(l);
+        }
         let last = j.chain.map_or(0, |c| c.seq);
-        match j.subscriber {
+        let notify = match j.subscriber {
             Some((pid, c)) if last > j.notified => {
                 j.notified = last;
                 Some((pid, c, last))
             }
             _ => None,
-        }
+        };
+        (notify, loss, first_warning)
     };
+    let (notify, loss, first_warning) = notify;
+    if first_warning {
+        klog!(
+            Warn,
+            Security,
+            "jurnalul de securitate: aparare nu citește, iar evenimentele încep să iasă din memorie \
+             înainte de analiză; sunt numărate exact, cele prioritare sunt păstrate (cel mult {RETAIN})"
+        );
+    }
+    if let Some((from, to, n, crit)) = loss {
+        let mut t = String::new();
+        let _ = core::fmt::write(
+            &mut t,
+            format_args!("analiză: {n} pierdute, seq {from}-{to}, {crit} critice"),
+        );
+        if crit > 0 {
+            klog!(
+                Error,
+                Security,
+                "jurnalul de securitate: {crit} evenimente PRIORITARE au fost pierdute înainte de \
+                 analiză (coada prioritară de {RETAIN} plină); în total {n} evenimente, seq \
+                 {from}–{to}"
+            );
+        } else {
+            klog!(
+                Warn,
+                Security,
+                "jurnalul de securitate: {n} evenimente au ieșit din memorie înainte de analiza \
+                 aparare (seq {from}–{to}); evenimentele prioritare sunt păstrate"
+            );
+        }
+        emit(
+            SecRecord::new(
+                EventKind::AnalysisGap,
+                if crit > 0 {
+                    Severity::High
+                } else {
+                    Severity::Medium
+                },
+                0,
+                0,
+                &t,
+            )
+            .with_args([from, to, n, crit]),
+        );
+    }
     for (pid, n) in floods {
         let mut t = String::new();
         let _ = core::fmt::write(
@@ -364,37 +583,52 @@ pub fn tick() {
 /// Pentru `jurnal-disc`: următorul lot nepredat (cel mult `max` înregistrări). Dacă unele au
 /// ieșit din memorie înainte de predare, emite întâi un `Gap` declarat.
 pub fn disk_batch(max: usize) -> Option<(Vec<u8>, u64)> {
-    let gap = {
-        let j = J.lock();
-        if !j.disk || j.chain.is_none() {
-            return None;
-        }
-        let first = j.ring.front().map_or(0, |b| {
-            u64::from_le_bytes(b[..8].try_into().unwrap_or([0; 8]))
-        });
-        (first > j.persisted + 1).then_some((j.persisted + 1, first - 1))
-    };
-    if let Some((from, to)) = gap {
+    let mut j = J.lock();
+    if !j.disk || j.chain.is_none() {
+        return None;
+    }
+    let first = j.ring.front().map_or(0, seq_of);
+    let jump = first > j.persisted + 1;
+    // Declarația anterioară a ieșit din memorie înainte de a fi trimisă: nu va mai ajunge pe
+    // disc, deci golul trebuie redeclarat.
+    let lost_decl = j.disk_gap.is_some_and(|(_, d)| d < first);
+    if jump || lost_decl {
+        // Declarația e cumulativă (de la primul gol nedeclarat încă pe disc) și se scrie sub
+        // același lacăt: dacă inelul e plin, chiar ea scoate din memorie înregistrarea `first`,
+        // care e inclusă în interval.
+        let from = j.disk_gap.map_or(j.persisted + 1, |g| g.0);
+        let edge = if j.ring.len() == RING {
+            first
+        } else {
+            first - 1
+        };
+        let to = edge.max(j.persisted);
         let mut t = String::new();
         let _ = core::fmt::write(
             &mut t,
             format_args!("înregistrările {from}–{to} nu au ajuns pe disc"),
         );
-        emit(
+        let rec = stamp(
             SecRecord::new(EventKind::Gap, Severity::Medium, 0, 0, &t).with_args([from, to, 0, 0]),
         );
+        // Sigiliul datorat (dacă e cazul) îl face următorul `emit`.
+        let _ = push(&mut j, rec);
+        let decl = j.chain.map_or(0, |c| c.seq);
+        j.disk_gap = Some((from, decl));
     }
-    let j = J.lock();
-    let first = j.ring.front().map_or(0, |b| {
-        u64::from_le_bytes(b[..8].try_into().unwrap_or([0; 8]))
-    });
+    let first = j.ring.front().map_or(0, seq_of);
     let skip = (j.persisted + 1).saturating_sub(first) as usize;
+    // Golul se închide doar când chiar înregistrarea declarației ajunge pe disc.
+    let decl = j.disk_gap.map(|g| g.1);
     let mut out = Vec::new();
     let mut last = 0;
+    let mut has = false;
     for b in j.ring.iter().skip(skip).take(max) {
         out.extend_from_slice(b);
-        last = u64::from_le_bytes(b[..8].try_into().unwrap_or([0; 8]));
+        last = seq_of(b);
+        has |= decl == Some(last);
     }
+    j.batch_decl = has;
     (!out.is_empty()).then_some((out, last))
 }
 
@@ -402,6 +636,10 @@ pub fn disk_batch(max: usize) -> Option<(Vec<u8>, u64)> {
 pub fn persisted(seq: u64) {
     let mut j = J.lock();
     j.persisted = j.persisted.max(seq);
+    if j.batch_decl {
+        j.disk_gap = None;
+        j.batch_decl = false;
+    }
 }
 
 /// Resincronizare după un răspuns pierdut (timeout): capătul raportat de `stocare` pentru

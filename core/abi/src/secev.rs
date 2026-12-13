@@ -25,6 +25,10 @@ pub enum EventKind {
     Gap = 3,
     /// Evenimente agregate (inundare): `args = [număr, fereastra_ms, 0, 0]`.
     Flood = 4,
+    /// Evenimente ieșite din memorie înainte de analiza abonatului (`aparare`), numărate exact
+    /// de kernel: `args = [prima, ultima, număr, dintre care prioritare]`. Nu privește copia
+    /// de pe disc (aceea are `Gap`).
+    AnalysisGap = 5,
     /// Refuz de mandat: `args = [domeniu, risc, 0, 0]`.
     MandateRefused = 10,
     /// Cerere de aprobare umană.
@@ -81,11 +85,12 @@ pub enum EventKind {
 
 impl EventKind {
     /// Toate tipurile.
-    pub const ALL: [EventKind; 30] = [
+    pub const ALL: [EventKind; 31] = [
         Self::Boot,
         Self::Checkpoint,
         Self::Gap,
         Self::Flood,
+        Self::AnalysisGap,
         Self::MandateRefused,
         Self::ApprovalAsked,
         Self::ApprovalDecided,
@@ -126,6 +131,7 @@ impl EventKind {
             Self::Checkpoint => "sigiliu",
             Self::Gap => "gol",
             Self::Flood => "inundare",
+            Self::AnalysisGap => "gol-analiză",
             Self::MandateRefused => "mandat-refuz",
             Self::ApprovalAsked => "aprobare-cerută",
             Self::ApprovalDecided => "aprobare-decisă",
