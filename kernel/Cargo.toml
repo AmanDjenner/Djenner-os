@@ -1,7 +1,7 @@
 [package]
 name = "djenner-kernel"
 description = "Microkernelul DJENNER OS."
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.88"
 publish = false
@@ -20,6 +20,8 @@ bench = false
 djenner-abi = { path = "../core/abi" }
 djenner-mm = { path = "../core/mm" }
 djenner-elf = { path = "../core/elf" }
+# ResourceManager-ul cloudului hibrid (ADR-0015); kernelul doar afișează registrul.
+djenner-compute = { path = "../core/compute" }
 
 [features]
 # Doar pentru QEMU: la final închide mașina virtuală prin isa-debug-exit (0xF4),

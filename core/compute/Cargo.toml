@@ -1,0 +1,10 @@
+[package]
+name = "djenner-compute"
+description = "Abstracția de calcul AI (InferenceProvider, Router, backend CPU nativ întreg) și ResourceManager-ul cloudului hibrid (ADR-0015), no_std + alloc, testate pe host."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+djenner-abi = { path = "../abi" }

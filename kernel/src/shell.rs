@@ -128,6 +128,10 @@ const COMMANDS: &[(&str, &str)] = &[
     ),
     ("ai", "starea serviciului AI și a modelului"),
     ("ai model <gazdă> <port>", "adresa serverului de model"),
+    (
+        "noduri",
+        "nodurile de calcul și plasarea (cloud hibrid, pregătire)",
+    ),
     ("Mandate și agenți", ""),
     ("mandat nou", "creează un mandat (asistent cu întrebări)"),
     ("mandate", "lista mandatelor"),
@@ -433,6 +437,7 @@ pub fn execute(line: &str) -> bool {
             report(admin::ai_model(arg.trim_start_matches("model")))
         }
         "ai" => report(admin::ai_status()),
+        "noduri" => report(admin::nodes()),
         "urmareste" => watch(arg),
         "opreste" if arg.starts_with("proces") => {
             report(admin::kill_process(arg.trim_start_matches("proces")))

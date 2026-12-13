@@ -84,11 +84,32 @@ publică în `docs/benchmarks/` doar după măsurare.
 | Memorie episodică / semantică (fără învățare neuronală) | AGT-01 (istoric) | gata (nepersistentă) |
 | DACP între agenți: descoperire, sarcini, rezultate, colaborare, delegare, verificarea identității și a mandatului | DACP-01, DACP-02, AGT-04 | gata (părinte → sub-agent) |
 | Streaming al răspunsurilor | — | **neimplementat** |
-| virtio-blk + sistem de fișiere | — | mutat în v0.4 |
+| virtio-blk + sistem de fișiere | STO-01…06 | făcut în v0.4 |
 
-## v0.4 — AI Runtime nativ
-Backend CPU (SIMD) care rulează un model mic cuantizat în DJENNER OS; HAL cu detectarea
-acceleratoarelor; primul backend GPU opțional.
+## v0.4 — Fundația arhitecturii (verificat în QEMU, 2026-12-13)
+| Criteriu | Verificare | Stare |
+|---|---|---|
+| Driver virtio-blk în inelul 3 (`stocare`) | STO-01, IMG-01 (disc de boot virtio ignorat) | gata |
+| Sistem de fișiere DJFS: CRC pe bloc, copiere la scriere, spații de nume, doar-adăugare | STORE-H, STO-02 | gata |
+| Citire/scriere securizată: identitate dată de kernel, domeniul „lucru”, nume validate | STO-03, STO-04 | gata |
+| Separarea datelor între agenți, schimb controlat (partajare de citire jurnalizată) | STO-03 | gata |
+| Jurnal persistent cu lanț SHA-256, carantină la ruptură | STO-06, PER-01 | gata (protejat de inelul 3, nu de kernel) |
+| Persistența memoriei agenților, recuperarea contextului după repornire | STO-05, PER-01 | gata |
+| Integritatea datelor (corupție brută și modificare cu CRC recalculat) | STORE-H, PER-01 | gata |
+| ComputeBackend / InferenceProvider / AIRequest / AIResponse, independent de motor | CMP-01, CMP-02, COMPUTE-H | gata |
+| Backend CPU nativ: nuclee int8 verificate în inelul 3 | CMP-01 | gata (fără model) |
+| GPU / NPU: interfață, raportare onestă, refuz la „obligatoriu” | CMP-01, CMP-02 | interfață; **fără implementare** |
+| NodeDescriptor / AgentPlacement / ResourceManager | CMP-03, COMPUTE-H | gata (registru local) |
+| G1 reparat; G2 parțial | STO-04 | vezi docs/security/GAP_ANALYSIS.md |
+
+### Obiectivele inițiale v0.4 încă neîndeplinite (păstrate, nu eliminate)
+Formularea inițială a v0.4 („AI Runtime nativ”): *backend CPU (SIMD) care rulează un model mic
+cuantizat în DJENNER OS; HAL cu detectarea acceleratoarelor; primul backend GPU opțional.*
+* Model rulat nativ — **neîndeplinit**: cere salvarea stării FPU/SSE în kernel (ADR nou),
+  SIMD în inelul 3 și încărcarea unui model de pe disc (DJFS există acum).
+* HAL cu detectarea acceleratoarelor — **parțial**: raportarea `BackendInfo`; nicio detecție.
+* Primul backend GPU — **neîndeplinit**.
+Rămân obiective pentru o versiune viitoare (v0.4.x sau v0.5, după aprobarea administratorului).
 
 ## v0.5 — Agenți și Plan de Control
 Agent Manager, Planning Engine, Memory Engine; DACP nativ; politici, aprobare și audit

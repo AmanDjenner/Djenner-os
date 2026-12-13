@@ -23,12 +23,13 @@
 |---|---|---|
 | Boot | `djenner-boot` UEFI, ISO hibrid | implementat (v0.1) |
 | Kernel | memorie, scheduler, întreruperi, IPC, capabilități, procese, mandate, PCI/MSI-X, syscall-uri de dispozitiv | implementat (v0.1–v0.3) |
-| Drivere (inel 3) | virtio-net (`retea`), **virtio-blk (`stocare`)** | net: v0.3; blk: v0.4 |
-| Servicii de sistem | `log`, `monitor`, `retea`, **`stocare`** (DJFS + jurnal persistent), `ai` | v0.2–v0.4 |
-| AI Runtime | `ai` cu **abstracția de calcul** (ComputeBackend, InferenceProvider, AIRequest/AIResponse), backend CPU | v0.3 (HTTP), v0.4 (abstracția) |
-| Agenți | `agent_ai`, DACP, `agent_lucrator`, **memorie persistentă** | v0.3, v0.4 |
-| Securitate | mandate, capabilități, oprire de urgență; CDE (ADR-0012) | CDE: proiectat (v0.5) |
-| Cloud hibrid | NodeDescriptor, AgentPlacement, ResourceManager | v0.4: interfețe + nod local |
+| Drivere (inel 3) | virtio-net (`retea`), **virtio-blk (`stocare`)** | net: v0.3; blk: v0.4 — verificat în QEMU |
+| Servicii de sistem | `log`, `monitor`, `retea`, **`stocare`** (DJFS + jurnal persistent), `ai` | v0.2–v0.4 — verificat în QEMU |
+| AI Runtime | `ai` cu **abstracția de calcul** (ComputeBackend, InferenceProvider, AIRequest/AIResponse); CPU la distanță (HTTP) + nuclee CPU native fără model | v0.4 — verificat în QEMU; model nativ: neimplementat |
+| Agenți | `agent_ai`, DACP, `agent_lucrator`, **memorie persistentă** | v0.4 — verificat (PER-01) |
+| Securitate | mandate, capabilități, oprire de urgență; G1 reparat; CDE (ADR-0012) | CDE: proiectat (v0.5) |
+| Cloud hibrid | NodeDescriptor, AgentPlacement, ResourceManager | v0.4: interfețe + registru local, verificat; distribuit: v0.6+ |
+| GPU / NPU | doar interfața și raportarea „neimplementat” | neimplementat |
 
 ## 3. Harta ADR-urilor
 | ADR | Subiect | Stare |

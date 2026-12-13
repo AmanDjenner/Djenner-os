@@ -9,7 +9,7 @@
 
 `scripts/check.ps1` și `scripts/check.sh` rulează T1, T2 și T4 (inclusiv fmt/clippy/build pentru programele din `user/`).
 
-La v0.3 (rețea + AI + DACP): **60 de teste T3** trec la fiecare pornire în QEMU (`docker compose run --rm qemu`), iar IMG-01 le rulează și din ISO.
+La v0.4 (stocare persistentă + abstracția de calcul): **69 de teste T3** trec la fiecare pornire în QEMU (`docker compose run --rm qemu`), IMG-01 le rulează și din ISO (CD și disc brut, fiecare cu discul lui de date), iar PER-01 (`scripts/persist-test.sh`) le rulează de două ori pe același disc. Pe host: ABI 51/51, `djenner-store` 13/13, `djenner-compute` 9/9.
 
 ## Testele în QEMU (T3)
 * Kernelul compilat cu feature-ul `qemu-test` rulează testele interne și scrie pe portul de
@@ -23,7 +23,9 @@ La v0.3 (rețea + AI + DACP): **60 de teste T3** trec la fiecare pornire în QEM
 
 | ID | Componentă | Test | Nivel | Stare |
 |---|---|---|---|---|
-| ABI-01…27 | `core/abi` | Round-trip-uri, limite, invarianți, layout stabil, numerele syscall-urilor (inclusiv `ProcessTerminate`), `SystemStats`, cuvintele-cheie ale domeniilor | T1 | **trec** (cu MND, CHAT, dispozitive, rețea, AI, DACP: 44/44) |
+| ABI-01…27 | `core/abi` | Round-trip-uri, limite, invarianți, layout stabil, numerele syscall-urilor (inclusiv `ProcessTerminate`), `SystemStats`, cuvintele-cheie ale domeniilor | T1 | **trec** (cu MND, CHAT, dispozitive, rețea, AI, DACP, stocare, memorie persistentă, calcul, cluster: 51/51) |
+| STORE-H | `core/store` | DJFS: scriere/citire/remontare, suprascriere și ștergere (blocuri eliberate), doar-adăugare, nume invalide și traversare, separarea spațiilor, partajare/retragere, corupție (bloc, inod, superbloc) detectată, disc străin neformatat, spațiu epuizat fără scurgeri, **cădere de curent la fiecare punct al unei rescrieri → versiunea veche sau nouă**, fișier de 2 MiB; lanțul SHA-256: orice octet modificat, ștergere, inversare, trunchiere | T1 | **trec** (13/13) |
+| COMPUTE-H | `core/compute` | Router: GPU neverificat nu e folosit, GPU obligatoriu refuzat, GPU preferat → CPU marcat, furnizor eșuat → următorul, local înaintea celor la distanță; nucleele int8 față de o referință i64 (inclusiv cazul extrem al acumulatorului), recuantizare, autotest fixat și recalculat independent; ResourceManager: noduri invalide refuzate, server GPU partajat adăugat/eliminat, replasare, agenți doar locali | T1 | **trec** (9/9) |
 | MND-01…10 | `core/abi::mandate` | Mod Standard/Autonom: execuție în mandat, refuz în afara lui, domenii protejate, limite (inclusiv memorie și procese), oprire de urgență, delegare doar descrescătoare, forma binară | T1 | **trec (10/10)** |
 | ELF-01…05 | `core/elf` | Validarea executabilelor ELF64 (semnătură, arhitectură, limite segmente) | T1 | **trec (5/5)** |
 | ABI-NS | `core/abi` | Compilare `x86_64-unknown-none` și `x86_64-unknown-uefi` | T2 | **trece** |
@@ -63,6 +65,16 @@ La v0.3 (rețea + AI + DACP): **60 de teste T3** trec la fiecare pornire în QEM
 | IPC-04 | ipc | Regresie: după eliberarea unui capăt, capătul rămas nu mai închide canalul nou care îi refolosește locul în tabel (8 runde; eșua înainte de corecție, cauza unui eșec intermitent al SVC-01) | T3 | **trece** |
 | CHAT-01 | consolă | `spune <PID>`: răspuns programat de la agentul întrebat, al doilea agent pe canalul lui, conversația în jurnal; sub-agent fără canal, argumente greșite, PID inexistent, agent suspendat → refuz; după reluare răspunde; oprirea mandatului închide conversația | T3 | **trece** |
 | IPC-02 | ipc + cap | Fără `SEND` → `PermissionDenied`; `derive` nu crește drepturile; transfer fără `GRANT` refuzat; handle invalid; canal închis | T3 | **trece** |
+| STO-01 | stocare | Disc virtio-blk detectat pe PCI, `stocare` în inelul 3, DJFS montat (formatat doar fiindcă discul era gol), lanțul jurnalului verificat la montare | T3 | **trece** |
+| STO-02 | stocare | Fișier de 10 000 o scris în bucăți și citit identic, suprascriere, ștergere; nume invalide (`../`, `//`, absolut, majuscule) refuzate; jurnalul persistent nu poate fi rescris sau șters | T3 | **trece** |
+| STO-03 | stocare (izolare) | Doi agenți `agent_ai` (spațiile `agent/sto-a`, `agent/sto-b`): fișiere separate, citire fără partajare refuzată, traversare refuzată, partajare de citire și retragere, refuzurile și citirile partajate în jurnal | T3 | **trece** |
+| STO-04 | stocare (negativ) + G1 | `stoc_test`: BIND/JOURNAL/VERIFY/JOURNAL_TAIL/LIST_NS refuzate unui proces, LIST fără spațiu legat de kernel refuzat; fără domeniul „lucru” conectarea e refuzată de kernel; un text cu `\n` rămâne o singură linie (G1) | T3 | **trece** |
+| STO-05 | persistență | Contorul de porniri; datele pornirii anterioare recuperate; memoria agentului (aceeași identitate) recuperată; un bloc corupt e refuzat la citire și semnalat de verificare | T3 | **trece** (complet doar în PER-01) |
+| STO-06 | jurnal persistent | O linie a kernelului ajunge pe disc; verificarea completă: sume de control fără corupție, lanț SHA-256 valid | T3 | **trece** |
+| PER-01 | persistență după repornire | `scripts/persist-test.sh`: două porniri complete pe același disc; între ele un bloc modificat brut și o înregistrare a jurnalului modificată **cu CRC-urile recalculate**; a doua pornire: date și memorie recuperate (inclusiv episoadele agenților AI), corupția brută refuzată, lanțul rupt detectat la înregistrarea exactă, segmentul pus în carantină, jurnal nou verificat | T3 | **trece** |
+| CMP-01 | calcul AI | `BACKENDS`: CPU nativ cu nucleele int8 verificate în inelul 3 (autotestul fixat pe host), fără model → „neimplementat”; `openai-compat-http` = CPU la distanță, disponibil, verificat; GPU și NPU „neimplementat”, neverificate | T3 | **trece** |
+| CMP-02 | calcul AI | `INFER` (`AIRequest`/`AIResponse`) cu modelul real: răspuns corect pe CPU; GPU preferat → CPU marcat „fallback”; GPU obligatoriu → refuz explicit („nu se simulează”); cerere invalidă refuzată | T3 | **trece** (model real) |
+| CMP-03 | cloud hibrid | ResourceManager din starea reală: agent pe nodul local, inferență pe nodul `llm`, GPU obligatoriu refuzat, eliminarea nodului replasează sarcinile fără a atinge agentul local | T3 | **trece** |
 | IMG-01 | imagine | ISO-ul de test pornește în QEMU ca CD și ca disc brut (stick USB), toate testele T3 trec | T3 | **trece** |
 | IMG-02 | imagine | ISO-ul pornește într-o VM Proxmox | manual | neverificat |
 | SVC-01 | servicii | `log`/`monitor` (procese în inelul 3 din v0.2) răspund la `PING`/`STATUS`, răspunsul vine de la procesul serviciului, refuză etichete necunoscute; `LOG_WRITE` ajunge în jurnal | T3 | **trece** |

@@ -35,6 +35,20 @@ Analiză făcută pe codul din `main` (commit 0950f87), nu doar pe documentație
 | G9 | Textul modelului poate imita înregistrări de sistem (observat: „[delega … → executată]”) | demonstrația din v0.3.0, `docs/img/djenner-dacp.png` | medie (inducere în eroare) | există semnalare euristică; CDE: semnal `ModelClaimMismatch` |
 | G10 | Planul de Control (propuneri, politici) e descris în ADR-0004, dar nu există | `security/README.md`, lipsa codului | — | v0.5 (aceeași etapă ca politica de răspuns) |
 
+### Starea constatărilor după v0.4 (nicio constatare eliminată)
+| # | Stare la v0.4 | Dovadă |
+|---|---|---|
+| G1 | **reparat**: textul proceselor e neutralizat (`\n` → `⏎`, caractere de control → `·`) | STO-04 |
+| G2 | **parțial**: subsistemul e forțat la „Servicii”; nivelul (ex. „Eroare”) e încă ales de proces | STO-04 (subsistem); nivel: deschis |
+| G3 | deschis (niciun obiect de audit în kernel) | — |
+| G4 | deschis | — |
+| G5 | **parțial**: jurnal persistent cu lanț SHA-256 și carantină (`stocare`), verificat la fiecare montare; dar protejat de un serviciu din inelul 3, nu de kernel, iar capătul lanțului nu e sigilat în afara discului (modificarea ultimei înregistrări nu e detectabilă) | STO-06, PER-01 |
+| G6 | deschis; **se extinde**: și `stocare` are DMA fără IOMMU | ADR-0013 |
+| G7–G10 | deschise | — |
+
+Riscuri noi introduse de v0.4: discul de date nu e criptat (oricine are imaginea citește
+memoria agenților); `stocare` e un punct unic de încredere pentru integritatea jurnalului.
+
 ## 3. Ce lipsește pentru CDE
 
 * Evenimente de securitate structurate, emise de kernel la punctele de decizie.

@@ -60,7 +60,17 @@ modelul nu poate genera un pas în afara ei.
   propusă), detaliu, moment.
 * **Semantică** (`learn::Fact`): fapte verificate de runtime (ex. adresa `llm`, „`llm` răspunde
   la ping”, „numele X nu există în rețea”). Faptele intră în instrucțiunile modelului.
-* Memoria trăiește cât procesul; nu este persistentă și nu este partajată (v0.3).
+* **Persistentă (v0.4, ADR-0014)**: episoadele, faptele, conversația și ultimul raport se
+  salvează în spațiul de stocare al agentului (`agent/<numele mandatului>`, fișierele
+  `memorie/*`) și se recuperează la repornire („memorie recuperată după repornire: …” în
+  jurnal). Faptele recuperate sunt marcate „neconfirmat în această sesiune” până la o nouă
+  verificare; episoadele vechi apar în instrucțiuni ca „experiență din sesiunile anterioare”,
+  **separat** de acțiunile sesiunii (raportul și verificarea afirmațiilor folosesc doar
+  sesiunea curentă). Limite: 200 de episoade, 100 de fapte, 40 de replici.
+* Identitatea = numele mandatului: doi agenți cu același nume de mandat au aceeași memorie.
+  Sub-agenții delegați nu au spațiu de stocare.
+* Schimb controlat: doar la comanda administratorului (`/partajeaza <fișier> <agent>`), doar
+  citire, jurnalizat; modelul nu are acțiuni pe fișiere.
 * **Nu există învățare neuronală**: modelul nu este antrenat sau ajustat. „Învățarea” înseamnă
   doar fapte și episoade folosite ca context.
 
@@ -104,11 +114,24 @@ Nu publicați niciodată portul pe `0.0.0.0` al gazdei.
 
 Performanță măsurată (CPU, 4 fire): 0,5–7 s pe răspuns scurt; o sarcină de 2 pași ≈ 25 s.
 
-## Limitări (v0.3)
+## Abstracția de calcul (v0.4, ADR-0015)
+* API intern stabil: `AIRequest` → `AIResponse` (eticheta `INFER` a serviciului `ai`), fără
+  legătură cu llama.cpp sau vLLM; `BACKENDS` raportează fiecare backend cu tipul (CPU / GPU /
+  NPU), starea (disponibil / indisponibil / neimplementat) și dacă a fost verificat.
+* Furnizori: `openai-compat-http` (orice server compatibil OpenAI — azi llama.cpp pe CPU, nodul
+  `llm`) și `cpu-nativ` (nucleele int8 → i32, verificate la fiecare pornire în inelul 3; **fără
+  model**). GPU/NPU: niciun furnizor; „GPU preferat” → CPU (marcat), „GPU obligatoriu” → refuz.
+* De ce fără SIMD: programele din inelul 3 sunt compilate fără SSE, iar kernelul nu salvează
+  starea FPU/SSE la comutare. Un model nativ cere întâi un ADR de kernel.
+* Consolă: `ai` (cu tabelul backend-urilor), `noduri` (registrul și plasarea).
+
+## Limitări (v0.4)
+* Niciun model nu rulează nativ în DJENNER OS; inferența reală e pe nodul `llm` (CPU).
 * Modelul de 3B greșește: inventează nume de servere dacă nu are faptele în context, scrie
   uneori în engleză („Bucharest”). Runtime-ul compensează parțial (fapte verificate, schemă,
   alternative), dar calitatea planificării ține de model.
-* Fără streaming, fără persistența memoriei, un singur model servit.
-* Acțiunile sunt cele din vocabular; nu există încă acțiuni pe fișiere (nu există sistem de fișiere).
+* Fără streaming, un singur model servit.
+* Modelul nu are acțiuni pe fișiere (intenționat); fișierele agentului le gestionează
+  administratorul prin comenzile `/fisiere`, `/citeste`, `/scrie`, `/sterge`, `/partajeaza`.
 * Sub-agentul DACP (`agent_lucrator`) nu este AI: execută un vocabular mic (`mandat`,
   `memorie`, `stare`).

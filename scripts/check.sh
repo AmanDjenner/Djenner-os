@@ -13,6 +13,7 @@ echo "== build cross (no_std) =="
 cargo build -p djenner-abi --target x86_64-unknown-none
 cargo build -p djenner-mm --target x86_64-unknown-none
 cargo build -p djenner-store --target x86_64-unknown-none
+cargo build -p djenner-compute --target x86_64-unknown-none
 cargo build -p djenner-abi --target x86_64-unknown-uefi
 echo "== bootloader UEFI =="
 (cd boot && cargo fmt -- --check && cargo clippy --release -- -D warnings && cargo build --release)

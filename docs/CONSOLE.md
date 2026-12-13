@@ -151,7 +151,8 @@ un agent care nu răspunde în 5 s.
 ## Agenți AI (model local)
 | Comandă | Ce face |
 |---|---|
-| `ai` | starea serviciului AI: modelul servit, serverul, contoare |
+| `ai` | starea serviciului AI și tabelul backend-urilor de calcul (CPU / GPU / NPU, starea reală) |
+| `noduri` | nodurile de calcul (local, `llm`) și deciziile de plasare (cloud hibrid, pregătire) |
 | `ai model <gazdă> <port>` | adresa serverului de model (doar din consolă) |
 | `agent nou` | asistent: modelul → mandatul (implicit autonom, `lucru,retea`) → sarcina; pornește `agent_ai` |
 | `agenti` | agenții care rulează, cu mandatul și regimul |
@@ -162,6 +163,22 @@ un agent care nu răspunde în 5 s.
 
 Flux complet: `agent nou` → `urmareste <ID>` → `vorbeste <PID> …` → `istoric <PID>` →
 `jurnal` → `opreste <ID>`.
+
+Fișierele unui agent (comenzi trimise cu `vorbeste <PID> …`, executate de runtime, nu de model):
+`/fisiere`, `/citeste <fișier>`, `/scrie <fișier> <text>`, `/sterge <fișier>`,
+`/partajeaza <fișier> <agent>`, `/retrage <fișier> <agent>`, `/citeste_partajat <agent> <fișier>`.
+
+## Stocare persistentă (v0.4)
+| Comandă | Ce face |
+|---|---|
+| `stocare` | discul, DJFS, contorul de porniri, starea lanțului jurnalului |
+| `fisiere` | spațiile de stocare (sistem și agenți), cu numărul de fișiere și octeți |
+| `fisiere <agent>` | fișierele unui agent (numele mandatului) și partajările lor |
+| `jurnal disc [n]` | ultimele n înregistrări din jurnalul persistent (supraviețuiește repornirii) |
+| `verifica stocare` | verifică toate sumele de control și lanțul SHA-256 al jurnalului |
+
+Discul de date al mașinii interactive: `data/djenner-date.img` (64 MiB, creat la prima pornire,
+formatat DJFS doar dacă e gol). Testele folosesc un disc nou la fiecare rulare.
 
 ![agent_ai cu model real](img/djenner-agent-ai.png)
 

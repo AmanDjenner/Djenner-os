@@ -13,6 +13,8 @@ mod aitests;
 mod apic;
 mod arch;
 mod cap;
+mod cluster;
+mod computetests;
 mod console;
 mod consoletests;
 mod gdt;
@@ -148,6 +150,7 @@ pub extern "sysv64" fn kernel_entry(info: *const BootInfo) -> ! {
             consoletests::TESTS,
             nettests::TESTS,
             aitests::TESTS,
+            computetests::TESTS,
         ],
     );
     finish(ok)

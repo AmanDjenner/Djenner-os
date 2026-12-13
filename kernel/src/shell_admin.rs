@@ -1079,6 +1079,108 @@ pub fn ai_status() -> Result<(), String> {
     let (_, text) = services::call("ai", djenner_abi::ai::STATUS, &[])
         .map_err(|_| "serviciul ai nu rulează (nicio placă de rețea)".to_string())?;
     say!(console::WHITE, "  {text}\n");
+    let list = crate::cluster::backends()?;
+    say!(
+        console::CYAN,
+        "  backend-uri de calcul AI (ADR-0015):\n  {:<4} {:<14} {:<10} {:<20} {:<9} {}\n",
+        "TIP",
+        "STARE",
+        "VERIFICAT",
+        "FURNIZOR",
+        "NOD",
+        "DETALII"
+    );
+    for b in &list {
+        let color = match b.status {
+            djenner_abi::compute::BackendStatus::Available => console::GREEN,
+            djenner_abi::compute::BackendStatus::Unavailable => console::YELLOW,
+            djenner_abi::compute::BackendStatus::NotImplemented => console::GRAY,
+        };
+        say!(
+            color,
+            "  {:<4} {:<14} {:<10} {:<20} {:<9} {}\n",
+            b.kind.name(),
+            b.status.ro(),
+            if b.verified { "da" } else { "nu" },
+            b.provider,
+            b.node,
+            b.detail
+        );
+    }
+    Ok(())
+}
+
+/// `noduri`: registrul nodurilor (cloud hibrid, ADR-0015) și deciziile de plasare.
+pub fn nodes() -> Result<(), String> {
+    use djenner_abi::compute::Location;
+    let list = crate::cluster::backends().unwrap_or_default();
+    let mut rm = crate::cluster::registry(&list);
+    say!(
+        console::CYAN,
+        "  {:<3} {:<10} {:<10} {:<10} {:<8} {:<6} {:<6} {}\n",
+        "ID",
+        "NOD",
+        "LOC",
+        "ÎNCREDERE",
+        "ONLINE",
+        "CPU",
+        "GPU",
+        "NPU"
+    );
+    let mark = |(s, v): (djenner_abi::compute::BackendStatus, bool)| match (s, v) {
+        (djenner_abi::compute::BackendStatus::Available, true) => "da",
+        (djenner_abi::compute::BackendStatus::NotImplemented, _) => "—",
+        _ => "nu",
+    };
+    for n in rm.nodes() {
+        say!(
+            console::WHITE,
+            "  {:<3} {:<10} {:<10} {:<10} {:<8} {:<6} {:<6} {}\n",
+            n.id,
+            n.name,
+            if n.location == Location::Local {
+                "local"
+            } else {
+                "distanță"
+            },
+            if n.trusted { "da" } else { "nu" },
+            if n.online { "da" } else { "nu" },
+            mark(n.backends[0]),
+            mark(n.backends[1]),
+            mark(n.backends[2])
+        );
+    }
+    say!(
+        console::GRAY,
+        "  (CPU/GPU/NPU = inferență disponibilă și verificată; „—” = neimplementat)\n"
+    );
+    say!(
+        console::CYAN,
+        "  plasare (reguli: docs/architecture/HYBRID_AI_CLOUD.md):\n"
+    );
+    for (i, (what, d)) in crate::cluster::demo_demands().into_iter().enumerate() {
+        match rm.place(i as u64, d) {
+            Ok(p) => {
+                let name = rm
+                    .nodes()
+                    .iter()
+                    .find(|n| n.id == p.node)
+                    .map_or("?", |n| n.name.as_str());
+                say!(
+                    console::GREEN,
+                    "  {what:<36} → nodul {} „{name}”, {}{}\n",
+                    p.node,
+                    p.backend.name(),
+                    if p.fallback {
+                        " (cădere pe CPU: backend-ul preferat lipsește)"
+                    } else {
+                        ""
+                    }
+                );
+            }
+            Err(e) => say!(console::YELLOW, "  {what:<36} → refuz: {}\n", e.ro()),
+        }
+    }
     Ok(())
 }
 

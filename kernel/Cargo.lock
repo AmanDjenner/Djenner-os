@@ -7,14 +7,22 @@ name = "djenner-abi"
 version = "0.0.1"
 
 [[package]]
+name = "djenner-compute"
+version = "0.0.1"
+dependencies = [
+ "djenner-abi",
+]
+
+[[package]]
 name = "djenner-elf"
 version = "0.0.1"
 
 [[package]]
 name = "djenner-kernel"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "djenner-abi",
+ "djenner-compute",
  "djenner-elf",
  "djenner-mm",
 ]

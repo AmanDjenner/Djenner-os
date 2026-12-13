@@ -22,6 +22,8 @@ extern crate std;
 pub mod ai;
 pub mod boot;
 pub mod cap;
+pub mod cluster;
+pub mod compute;
 pub mod dacp;
 pub mod device;
 pub mod error;

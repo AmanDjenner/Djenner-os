@@ -4,7 +4,14 @@ Sistem de operare nou, independent de Linux și Windows, proiectat pentru inteli
 microkernel propriu în Rust pentru x86-64, securitate prin capabilități și AI ca serviciu de
 sistem controlat (fără GPU obligatoriu), administrat în limba română.
 
-> **Stare: v0.2.1 încheiat în QEMU.** Din consolă puteți crea un mandat, porni un agent sub
+> **Stare: v0.4.0 verificat în QEMU** (69 de teste interne, persistență după repornire,
+> imagine ISO): stocare persistentă (disc virtio, sistem de fișiere DJFS, jurnal cu lanț
+> SHA-256), memoria agenților păstrată între porniri, abstracția de calcul AI (CPU obligatoriu;
+> GPU/NPU doar interfață, neimplementate) și registrul nodurilor pentru cloudul hibrid. Niciun
+> model nu rulează încă nativ în DJENNER: inferența se face pe un server local din laborator.
+> Vezi [CHANGELOG.md](CHANGELOG.md).
+>
+> **v0.2.1:** Din consolă puteți crea un mandat, porni un agent sub
 > el, urmări activitatea lui, aproba sau respinge acțiunile ireversibile și opri tot grupul
 > ([docs/CONSOLE.md](docs/CONSOLE.md)).
 >
@@ -24,6 +31,8 @@ sistem controlat (fără GPU obligatoriu), administrat în limba română.
 | Document | Conținut |
 |---|---|
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Viziune, principii, straturi, componente |
+| [MASTER_ARCHITECTURE.md](MASTER_ARCHITECTURE.md) | Obiectivele acceptate, straturile și starea lor, harta ADR-urilor |
+| [docs/architecture/HYBRID_AI_CLOUD.md](docs/architecture/HYBRID_AI_CLOUD.md) | Cloudul AI hibrid: noduri, backend-uri, plasare (pregătire v0.4) |
 | [ROADMAP.md](ROADMAP.md) | Etape, criterii de acceptare, stare |
 | [docs/INTERFACES.md](docs/INTERFACES.md) | Interfețele dintre subsisteme |
 | [docs/TESTING.md](docs/TESTING.md) | Strategia și lista testelor |
@@ -38,7 +47,7 @@ sistem controlat (fără GPU obligatoriu), administrat în limba română.
 | [docs/AI_RUNTIME.md](docs/AI_RUNTIME.md) | Serviciul AI, modelul local (llama.cpp), runtime-ul de agent, instalarea pe Windows |
 | [docs/AGENT_COMMUNICATION.md](docs/AGENT_COMMUNICATION.md) | Conversația cu agenții, serviciul `ai`, DACP |
 | [docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md) | Ce nu poate face un agent AI și ce îl împiedică |
-| [docs/security/](docs/security/README.md) | Cyber Defense Engine — **proiectare** (ADR-0012), neimplementat |
+| [docs/security/](docs/security/README.md) | Cyber Defense Engine — **proiectare** (ADR-0012), neimplementat; constatările G1–G10 și starea lor |
 | [docs/AUTONOMY.md](docs/AUTONOMY.md) | Mod Standard / Mod Autonom: mandate, domenii protejate, oprire de urgență |
 
 ## Pornire rapidă

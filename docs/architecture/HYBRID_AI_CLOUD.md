@@ -45,3 +45,12 @@ eliminare nod ──► agenții plasați pe el sunt re-plasați (CPU) sau opri�
 |---|---|
 | v0.4 | interfețele ABI, ResourceManager local (algoritm testat pe host), nodul local + nodul de inferență al laboratorului, comanda `noduri` |
 | v0.6+ | protocol între noduri, autentificare, descoperire în rețea, servere GPU partajate, migrare |
+
+## Stare la v0.4 (verificat)
+* ABI: `djenner_abi::cluster` (`NodeDescriptor`, `AgentPlacement`, `place`) și
+  `djenner_abi::compute` (`BackendInfo`, `AIRequest`, `AIResponse`) — teste pe host.
+* `djenner_compute::cluster::ResourceManager`: registru, descoperire (`update`), plasare,
+  eliminarea unui nod cu replasare — teste pe host; în sistem: CMP-03.
+* Consola `noduri` construiește registrul din starea reală: nodul `local` (agenții) și nodul
+  `llm` (inferență CPU la distanță, neîncrezător).
+* Neimplementat: protocolul între noduri DJENNER, autentificarea nodurilor, servere GPU reale.

@@ -2,6 +2,39 @@
 
 Doar ce a fost verificat apare ca „gata”. Detaliile testelor: docs/TESTING.md.
 
+## v0.4.0 — 2026-12-13 (verificat în QEMU: 69 de teste T3, PER-01, IMG-01)
+### Etapa A: stocare persistentă (ADR-0013, ADR-0014)
+* `MASTER_ARCHITECTURE.md` și `docs/architecture/HYBRID_AI_CLOUD.md` (lipseau; propuse).
+* `core/store`: DJFS — blocuri de 4 KiB, CRC-32 pe fiecare bloc / inod / superbloc, copiere
+  la scriere, spații de nume, fișiere doar-adăugare, partajare de citire; lanțul SHA-256 al
+  jurnalului (format generic, compatibil cu viitorul `secjournal`).
+* Serviciul `stocare` (inel 3): driver virtio-blk (interogare), DJFS, jurnal persistent cu
+  rotație și carantină (`jurnal.rupt`) la lanț rupt. Formatează doar un disc gol.
+* Kernel: detecție virtio-blk, legarea PID → `agent/<mandat>` (expeditor 0), firul
+  `jurnal-disc` (loturi, goluri marcate), comenzi `stocare`, `fisiere`, `jurnal disc`,
+  `verifica stocare`; testele așteaptă montarea discului.
+* `agent_ai`: memoria (episoade, fapte, conversație, raport) salvată pe disc și recuperată la
+  repornire; episoadele vechi intră în instrucțiuni ca „experiență”, separat de acțiunile
+  sesiunii; comenzi de administrator `/fisiere`, `/citeste`, `/scrie`, `/sterge`,
+  `/partajeaza`, `/retrage`, `/citeste_partajat`. **Nu e antrenare neuronală.**
+* Securitate: G1 (linii falsificabile în jurnal) reparat; G2 parțial (subsistemul forțat);
+  G5 parțial (jurnal persistent cu lanț, dar protejat de un serviciu din inelul 3).
+### Etapa B: abstracția de calcul AI și cloudul hibrid (ADR-0015)
+* ABI `compute`: `BackendInfo` (ComputeBackend), `AIRequest`, `AIResponse`, etichetele
+  `INFER` și `BACKENDS`; ABI `cluster`: `NodeDescriptor`, `AgentPlacement`, regulile de plasare.
+* `core/compute`: trăsătura `InferenceProvider`, `Router` (doar backend-uri disponibile și
+  verificate; GPU preferat → CPU; GPU obligatoriu → refuz), nucleele CPU întregi (int8 → i32)
+  cu autotest, `ResourceManager` (noduri, descoperire, plasare, eliminare cu replasare).
+* `ai`: `INFER` independent de motor (furnizorul `openai-compat-http`), `BACKENDS` cu starea
+  reală; autotestul nucleelor rulat în inelul 3 la pornire (133 Mop/s, scalar, în QEMU/TCG).
+* Consolă: `ai` afișează backend-urile; `noduri` afișează registrul și plasarea.
+### Limitări (neimplementate în v0.4)
+* Niciun model nu rulează nativ în DJENNER OS: lipsesc SIMD (kernelul nu salvează starea
+  FPU/SSE — cere un ADR de kernel) și încărcarea unui model GGUF de pe disc.
+* GPU și NPU: doar interfața și raportarea „neimplementat”; niciun driver.
+* Cloudul hibrid: doar registrul local; niciun protocol între noduri DJENNER.
+* Benchmark-urile comparative (Windows / Linux / DJENNER) nu au fost măsurate.
+
 ## v0.3.0 — 2026-12-13 (verificat în QEMU, cu modelul real)
 ### Etapa C: DACP între agenți
 * `agent_lucrator`: sub-agent DACP (nu AI) sub sub-mandat delegat; descoperire, sarcini,

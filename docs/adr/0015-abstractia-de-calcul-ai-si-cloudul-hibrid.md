@@ -33,3 +33,12 @@ obligatoriu, GPU/NPU opționale, fără a pretinde accelerare neimplementată.
   contextului FPU, XSAVE) — v0.5+.
 * Rularea nativă a unui model (GGUF) cere memorie (> 2 GiB), încărcare de pe disc și SIMD:
   nu face parte din v0.4.
+
+## Implementare (v0.4, 2026-12-13)
+* Crate-ul este `core/compute` (`djenner-compute`), nu `user/aicore`: așa intră în testele
+  pe host ale spațiului de lucru (`cargo test --workspace`). Restul deciziei e neschimbat.
+* `Router`-ul există ca tip testat pe host; serviciul `ai` folosește aceeași funcție de
+  ordonare a candidaților (`provider::candidates`) și își execută singur furnizorii.
+* Regula de plasare a agenților a fost precizată: un agent cere doar CPU-ul nodului local
+  (procesele lui), nu un backend de inferență.
+* Verificare: CMP-01…03 (QEMU), testele `djenner-compute` și ABI pe host.
